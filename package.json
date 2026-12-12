@@ -98,9 +98,9 @@
     "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.2.8",
     "knip": "^6.48.0",
-    "oxfmt": "^0.80.0",
-    "oxlint": "^1.95.0",
-    "oxlint-tsgolint": "^7.0.2006",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "playwright-core": "1.63.0",
     "typescript": "^7.0.2",
     "wabt": "^1.0.39"
