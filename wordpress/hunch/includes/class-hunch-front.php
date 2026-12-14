@@ -209,8 +209,9 @@ final class Hunch_Front {
 	 * @return string
 	 */
 	public static function render_controls_block() {
-		$consent  = Hunch_Settings::get( 'consent' );
-		$manifest = 'off' === $consent ? null : Hunch_Catalog::manifest_url();
+		$consent = Hunch_Settings::get( 'consent' );
+		// Any language's catalog will do: the visitor's signals are shared by all of them.
+		$manifest = 'off' === $consent ? null : Hunch_Catalog::any_manifest_url();
 		wp_enqueue_script( 'hunch-controls' );
 		wp_enqueue_style( 'hunch' );
 		ob_start();
@@ -293,7 +294,8 @@ final class Hunch_Front {
 		$fallback = $category ? get_posts( $query + array( 'cat' => $category ) ) : array();
 		// With "same section only", the browser shows nothing from other sections, so neither does
 		// the fallback.
-		$same = (bool) Hunch_Settings::get( 'related_same' );
+		// The option only applies to category sections (the settings screen hides it otherwise).
+		$same = Hunch_Settings::get( 'related_same' ) && 'category' === Hunch_Settings::get( 'sections' );
 		if ( count( $fallback ) < $count && ! ( $same && $category ) ) {
 			$query['post__not_in']   = array_merge( array( $post->ID ), wp_list_pluck( $fallback, 'ID' ) );
 			$query['posts_per_page'] = $count - count( $fallback );

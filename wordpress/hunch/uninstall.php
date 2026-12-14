@@ -26,12 +26,10 @@ function hunch_uninstall_site() {
 	if ( ! is_dir( $dir ) ) {
 		return;
 	}
-	// The site's catalog, and with Polylang one per language in a directory of its own.
+	// The site's catalog, and with Polylang one per language in a directory of its own (the
+	// root's `shards/` too: a language named `shards` keeps its manifest there).
 	$catalogs = array_merge( array( $dir ), array_filter( (array) glob( $dir . '/*', GLOB_ONLYDIR ), 'is_string' ) );
 	foreach ( $catalogs as $catalog ) {
-		if ( $catalog !== $dir && 'shards' === basename( $catalog ) ) {
-			continue;
-		}
 		$files = array_merge(
 			(array) glob( $catalog . '/shards/*.hunch' ),
 			(array) glob( $catalog . '/shards/*.tmp' ),

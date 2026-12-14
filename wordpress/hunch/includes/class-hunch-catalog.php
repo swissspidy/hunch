@@ -369,6 +369,20 @@ final class Hunch_Catalog {
 	}
 
 	/**
+	 * A manifest of the site, for what works on any catalog (the visitor's signals are shared by
+	 * all of them): the current language's, else the first language's that has one.
+	 *
+	 * @return string|null
+	 */
+	public static function any_manifest_url() {
+		$url = self::manifest_url();
+		foreach ( self::languages() as $language ) {
+			$url = $url ? $url : self::manifest_url( $language );
+		}
+		return $url;
+	}
+
+	/**
 	 * The manifest's URL with its version (so caches in front of it see a new URL after a
 	 * rebuild), or null before the first build. With Polylang, the manifest of a language.
 	 *
@@ -627,10 +641,12 @@ final class Hunch_Catalog {
 			'catalogs'    => array(),
 		);
 		$versions = array();
+		$empty    = array();
 		foreach ( $groups as $key => $members ) {
 			$location = self::location( $key );
 			if ( ! $members ) {
-				self::retire( $location['dir'] );
+				// Retired below, once every write has succeeded: a failed write keeps the old state.
+				$empty[] = $location['dir'];
 				continue;
 			}
 			self::prepare_dir( self::location()['dir'] );
@@ -661,15 +677,19 @@ final class Hunch_Catalog {
 		}//end foreach
 		// Catalogs no longer written: the single one once Polylang is on, a language's once it is
 		// gone, or every language's once Polylang is off.
+		// The root's own `shards/` directory is never a catalog's: it has no manifest, and a
+		// language named `shards` keeps its files in `shards/manifest.json` and `shards/shards/`.
 		$root = self::location()['dir'];
 		if ( $languages ) {
-			self::retire( $root );
+			$empty[] = $root;
 		}
 		foreach ( (array) glob( $root . '/*', GLOB_ONLYDIR ) as $dir ) {
-			$key = is_string( $dir ) ? basename( $dir ) : 'shards';
-			if ( 'shards' !== $key && ! isset( $groups[ $key ] ) ) {
-				self::retire( $dir );
+			if ( is_string( $dir ) && ! isset( $groups[ basename( $dir ) ] ) ) {
+				$empty[] = $dir;
 			}
+		}
+		foreach ( $empty as $dir ) {
+			self::retire( $dir );
 		}
 		if ( 1 === count( $versions ) && '' === array_key_first( $state['catalogs'] ) ) {
 			$state['version'] = $versions[0];
