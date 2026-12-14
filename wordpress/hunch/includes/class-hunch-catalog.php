@@ -634,23 +634,26 @@ final class Hunch_Catalog {
 			wp_cache_flush_runtime();
 		}//end for
 
-		$state    = array(
+		$state = array(
 			'version'     => null,
 			'count'       => count( $items ),
 			'pending'     => $pending,
 			'generatedAt' => Hunch_Format::iso_time( time() ),
 			'catalogs'    => array(),
 		);
-		$versions = array();
-		$empty    = array();
+		// Each catalog is written on its own: a failure in one leaves the others (and the clean-up
+		// below) to go ahead, and the saved state names the manifests actually on disk.
+		$saved  = get_option( self::STATE, array() );
+		$saved  = is_array( $saved ) && isset( $saved['catalogs'] ) && is_array( $saved['catalogs'] ) ? $saved['catalogs'] : array();
+		$empty  = array();
+		$errors = array();
 		foreach ( $groups as $key => $members ) {
+			$location = self::location( $key );
 			if ( ! $members ) {
-				$empty[ $key ] = self::location( $key )['dir'];
+				$empty[] = $location['dir'];
+				continue;
 			}
-		}
-		try {
-			foreach ( array_filter( $groups ) as $key => $members ) {
-				$location = self::location( $key );
+			try {
 				self::prepare_dir( self::location()['dir'] );
 				$result                    = Hunch_Writer::write(
 					array(
@@ -674,22 +677,15 @@ final class Hunch_Catalog {
 					)
 				);
 				$state['catalogs'][ $key ] = $result['manifest']['version'];
-				$versions[]                = $result['manifest']['version'];
 				$state['generatedAt']      = $result['manifest']['generatedAt'];
-			}//end foreach
-		} catch ( Exception $e ) {
-			// Another catalog's write failed: a language left without posts still stops pointing at
-			// its manifest (its posts were withdrawn); the rest keeps the old state until a retry.
-			$saved = get_option( self::STATE, array() );
-			if ( $empty && is_array( $saved ) && isset( $saved['catalogs'] ) && is_array( $saved['catalogs'] ) ) {
-				$saved['catalogs'] = array_diff_key( $saved['catalogs'], $empty );
-				update_option( self::STATE, $saved, false );
-			}
-			foreach ( $empty as $dir ) {
-				self::retire( $dir );
-			}
-			throw $e;
-		}//end try
+			} catch ( Exception $e ) {
+				$errors[] = $e;
+				// Its previous manifest, if any, is still on disk and still the one to point at.
+				if ( isset( $saved[ $key ] ) ) {
+					$state['catalogs'][ $key ] = $saved[ $key ];
+				}
+			}//end try
+		}//end foreach
 		// Catalogs no longer written: the single one once Polylang is on, a language's once it is
 		// gone, or every language's once Polylang is off.
 		// The root's own `shards/` directory is never a catalog's: it has no manifest, and a
@@ -706,10 +702,16 @@ final class Hunch_Catalog {
 		foreach ( $empty as $dir ) {
 			self::retire( $dir );
 		}
+		$versions = array_values( $state['catalogs'] );
 		if ( 1 === count( $versions ) && '' === array_key_first( $state['catalogs'] ) ) {
 			$state['version'] = $versions[0];
 		} elseif ( $versions ) {
 			$state['version'] = substr( hash( 'sha256', implode( ',', $versions ) ), 0, 16 );
+		}
+		if ( $errors ) {
+			update_option( self::STATE, $state, false );
+			// regenerate() records the error with this state and schedules the retries.
+			throw $errors[0];
 		}
 		update_option( self::STATE, $state, false );
 		return $state;
