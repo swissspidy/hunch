@@ -14,6 +14,14 @@ defined( 'ABSPATH' ) || defined( 'HUNCH_STANDALONE' ) || exit;
 final class Hunch_Updater {
 
 	/**
+	 * Per-upgrade context captured on `upgrader_package_options` and cleared once installation
+	 * finishes or aborts, binding `verify_source_selection` to the exact package WordPress selected.
+	 *
+	 * @var array<string,mixed>|null
+	 */
+	private static $pending_upgrade = null;
+
+	/**
 	 * Registers the WordPress update filter and package version guard for the Update URI host.
 	 */
 	public static function init() {
@@ -22,7 +30,17 @@ final class Hunch_Updater {
 			return;
 		}
 		add_filter( 'update_plugins_' . $host, array( __CLASS__, 'filter_update' ), 10, 3 );
+		add_filter( 'upgrader_package_options', array( __CLASS__, 'capture_upgrade_options' ), 10, 1 );
+		add_filter( 'upgrader_pre_install', array( __CLASS__, 'record_active_state' ), 5, 2 );
 		add_filter( 'upgrader_source_selection', array( __CLASS__, 'verify_source_selection' ), 10, 4 );
+		add_filter( 'upgrader_install_package_result', array( __CLASS__, 'clear_upgrade_state' ), 10, 2 );
+	}
+
+	/**
+	 * Clears any pending upgrade verification state (used between runs and in tests).
+	 */
+	public static function reset_upgrade_state() {
+		self::$pending_upgrade = null;
 	}
 
 	/**
@@ -87,50 +105,223 @@ final class Hunch_Updater {
 	}
 
 	/**
-	 * Verifies that an unpacked update package matches the version WordPress approved.
+	 * Captures the selected package URL and expected version at the start of `WP_Upgrader::run()`.
 	 *
-	 * Runs only for Plugins-screen / automatic updates of this plugin whose transient offer points
-	 * to our Update URI host; manual ZIP uploads do not set `$hook_extra['plugin']` and pass through.
+	 * Runs before download, unpack, or `upgrader_pre_install`, binding verification strictly to
+	 * this upgrade operation's chosen package rather than whatever the `update_plugins` transient
+	 * happens to contain later. Manual ZIP uploads pass a local path (not our Update URI host)
+	 * and leave `$pending_upgrade` null so they pass through untouched.
+	 *
+	 * @param array $options Upgrader package options.
+	 * @return array Unmodified options.
+	 */
+	public static function capture_upgrade_options( $options ) {
+		self::$pending_upgrade = null;
+
+		if ( ! is_array( $options ) || empty( $options['package'] ) || ! is_string( $options['package'] ) ) {
+			return $options;
+		}
+		$hook_extra  = isset( $options['hook_extra'] ) && is_array( $options['hook_extra'] ) ? $options['hook_extra'] : array();
+		$plugin_file = plugin_basename( HUNCH_FILE );
+		if ( empty( $hook_extra['plugin'] ) || $plugin_file !== $hook_extra['plugin'] ) {
+			return $options;
+		}
+		if ( ! self::is_allowed_package_url( $options['package'], HUNCH_UPDATE_URI ) ) {
+			return $options;
+		}
+
+		$transient = get_site_transient( 'update_plugins' );
+		$offer     = ( is_object( $transient ) && isset( $transient->response[ $plugin_file ] ) )
+			? $transient->response[ $plugin_file ]
+			: null;
+
+		self::$pending_upgrade = array(
+			'plugin'             => $plugin_file,
+			'package'            => $options['package'],
+			'expected_version'   => self::resolve_expected_version( $options['package'], $offer ),
+			'was_site_active'    => false,
+			'was_network_active' => false,
+		);
+
+		return $options;
+	}
+
+	/**
+	 * Records Hunch's activation state before core's `deactivate_plugin_before_upgrade()` runs.
+	 *
+	 * Hooked on `upgrader_pre_install` at priority 5 so rejected packages can restore the exact
+	 * prior active / network-active state instead of leaving Hunch deactivated.
+	 *
+	 * @param bool|WP_Error $response   Installation response before installation starts.
+	 * @param array         $hook_extra Extra arguments passed to hooked filters.
+	 * @return bool|WP_Error Unmodified installation response.
+	 */
+	public static function record_active_state( $response, $hook_extra ) {
+		if ( is_wp_error( $response ) || ! is_array( self::$pending_upgrade ) ) {
+			return $response;
+		}
+		$plugin_file = self::$pending_upgrade['plugin'];
+		if ( ! is_array( $hook_extra ) || empty( $hook_extra['plugin'] ) || $plugin_file !== $hook_extra['plugin'] ) {
+			return $response;
+		}
+
+		if ( ! function_exists( 'is_plugin_active_for_network' ) && defined( 'ABSPATH' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+
+		$active_list                                 = get_option( 'active_plugins', array() );
+		self::$pending_upgrade['was_site_active']    = is_array( $active_list ) && in_array( $plugin_file, $active_list, true );
+		self::$pending_upgrade['was_network_active'] = is_multisite()
+			&& function_exists( 'is_plugin_active_for_network' )
+			&& is_plugin_active_for_network( $plugin_file );
+
+		return $response;
+	}
+
+	/**
+	 * Verifies that an unpacked update package matches the version captured for this upgrade.
+	 *
+	 * Translates `$source` from `$wp_filesystem->wp_content_dir()` to `WP_CONTENT_DIR` before
+	 * native PHP reads (matching `Plugin_Upgrader::check_package()` for FTP/SSH filesystems),
+	 * returns the original `$source` on success, and restores Hunch's prior active state before
+	 * returning a `WP_Error` on failure.
 	 *
 	 * @param string|WP_Error $source        File source location.
 	 * @param string          $remote_source Remote file source location.
 	 * @param WP_Upgrader     $upgrader      Upgrader instance.
 	 * @param array           $hook_extra    Extra arguments passed to hooked filters.
-	 * @return string|WP_Error The source path, or a WP_Error if the package version disagrees.
+	 * @return string|WP_Error The original `$source` path, or a WP_Error if verification fails.
 	 */
 	public static function verify_source_selection( $source, $remote_source, $upgrader, $hook_extra ) {
 		unset( $remote_source, $upgrader );
 		if ( is_wp_error( $source ) || ! is_string( $source ) ) {
 			return $source;
 		}
-		$plugin_file = plugin_basename( HUNCH_FILE );
+		$state = self::$pending_upgrade;
+		if ( ! is_array( $state ) ) {
+			return $source;
+		}
+		$plugin_file = $state['plugin'];
 		if ( ! is_array( $hook_extra ) || empty( $hook_extra['plugin'] ) || $plugin_file !== $hook_extra['plugin'] ) {
 			return $source;
 		}
-		$transient = get_site_transient( 'update_plugins' );
-		$offer     = ( is_object( $transient ) && isset( $transient->response[ $plugin_file ] ) )
-			? $transient->response[ $plugin_file ]
-			: null;
-		if ( ! is_object( $offer ) || empty( $offer->package ) || empty( $offer->new_version ) ) {
-			return $source;
-		}
-		if ( ! self::is_allowed_package_url( (string) $offer->package, HUNCH_UPDATE_URI ) ) {
-			return $source;
-		}
 
-		$plugin_path = trailingslashit( $source ) . 'hunch.php';
+		$local_source = self::resolve_local_source( $source );
+		$plugin_path  = trailingslashit( $local_source ) . 'hunch.php';
 		if ( ! is_readable( $plugin_path ) ) {
+			self::restore_active_state( $state );
+			self::$pending_upgrade = null;
 			return new WP_Error(
 				'hunch_invalid_package',
 				__( 'The downloaded Hunch package is missing hunch.php.', 'hunch' )
 			);
 		}
+
 		$headers = get_file_data( $plugin_path, array( 'Version' => 'Version' ), 'plugin' );
-		$check   = self::check_package_version( $headers['Version'], (string) $offer->new_version, HUNCH_VERSION );
+		$check   = self::check_package_version( $headers['Version'], $state['expected_version'], HUNCH_VERSION );
 		if ( true !== $check ) {
+			self::restore_active_state( $state );
+			self::$pending_upgrade = null;
 			return new WP_Error( 'hunch_version_mismatch', $check );
 		}
+
+		self::$pending_upgrade = null;
 		return $source;
+	}
+
+	/**
+	 * Clears any leftover upgrade context after `WP_Upgrader::install_package()` completes.
+	 *
+	 * @param array|WP_Error $result     Result from `WP_Upgrader::install_package()`.
+	 * @param array          $hook_extra Extra arguments passed to hooked filters.
+	 * @return array|WP_Error Unmodified installation result.
+	 */
+	public static function clear_upgrade_state( $result, $hook_extra ) {
+		unset( $hook_extra );
+		self::$pending_upgrade = null;
+		return $result;
+	}
+
+	/**
+	 * Translates a `WP_Filesystem` source path into a native server path for PHP file reads.
+	 *
+	 * Mirrors `Plugin_Upgrader::check_package()` so FTP/SSH installations whose
+	 * `wp_content_dir()` differs from `WP_CONTENT_DIR` resolve to readable local paths.
+	 *
+	 * @param string $source         File source location from `WP_Upgrader`.
+	 * @param string $fs_content_dir Optional `WP_Filesystem::wp_content_dir()` override (for tests).
+	 * @param string $local_dir      Optional `WP_CONTENT_DIR` override (for tests).
+	 * @return string Native filesystem directory path.
+	 */
+	public static function resolve_local_source( $source, $fs_content_dir = '', $local_dir = '' ) {
+		if ( '' === $fs_content_dir ) {
+			global $wp_filesystem;
+			if ( is_object( $wp_filesystem ) && method_exists( $wp_filesystem, 'wp_content_dir' ) ) {
+				$dir            = $wp_filesystem->wp_content_dir();
+				$fs_content_dir = is_string( $dir ) ? $dir : '';
+			}
+		}
+		if ( '' === $local_dir && defined( 'WP_CONTENT_DIR' ) ) {
+			$local_dir = WP_CONTENT_DIR;
+		}
+		if ( '' === $fs_content_dir || '' === $local_dir ) {
+			return $source;
+		}
+
+		$norm_source  = str_replace( '\\', '/', $source );
+		$fs_prefix    = rtrim( str_replace( '\\', '/', $fs_content_dir ), '/' ) . '/';
+		$local_prefix = rtrim( str_replace( '\\', '/', $local_dir ), '/' ) . '/';
+
+		if ( 0 === strpos( $norm_source, $fs_prefix ) ) {
+			return $local_prefix . substr( $norm_source, strlen( $fs_prefix ) );
+		}
+		return $source;
+	}
+
+	/**
+	 * Extracts the version embedded in a version-bound archive URL (`.../hunch-<version>.zip`).
+	 *
+	 * @param string $package Package URL.
+	 * @return string Version string, or empty string if the URL is not version-bound.
+	 */
+	public static function version_from_package_url( $package ) {
+		if ( ! is_string( $package ) || '' === $package ) {
+			return '';
+		}
+		$path = function_exists( 'wp_parse_url' )
+			? wp_parse_url( $package, PHP_URL_PATH )
+			: parse_url( $package, PHP_URL_PATH ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- fallback for standalone PHPUnit tests.
+		if ( ! is_string( $path ) || '' === $path ) {
+			return '';
+		}
+		if ( preg_match( '#/hunch-([0-9A-Za-z.+-]+)\.zip$#', $path, $matches ) ) {
+			return $matches[1];
+		}
+		return '';
+	}
+
+	/**
+	 * Resolves the expected plugin version for a specific upgrade operation's package URL.
+	 *
+	 * Uses the transient offer only when its `package` exactly matches `$package_url`, and
+	 * cross-checks against the version embedded in a version-bound filename. Returns an empty
+	 * string (causing `check_package_version()` to fail closed) when they disagree or when
+	 * neither identifies a version.
+	 *
+	 * @param string      $package_url Package URL selected for this upgrade operation.
+	 * @param object|null $offer       Transient entry for this plugin, if any.
+	 * @return string Expected version, or empty string to fail closed.
+	 */
+	public static function resolve_expected_version( $package_url, $offer ) {
+		$url_version   = self::version_from_package_url( $package_url );
+		$offer_version = ( is_object( $offer ) && ! empty( $offer->package ) && (string) $offer->package === $package_url && ! empty( $offer->new_version ) )
+			? trim( (string) $offer->new_version )
+			: '';
+
+		if ( '' !== $url_version && '' !== $offer_version ) {
+			return $url_version === $offer_version ? $offer_version : '';
+		}
+		return '' !== $offer_version ? $offer_version : $url_version;
 	}
 
 	/**
@@ -191,6 +382,11 @@ final class Hunch_Updater {
 			return null;
 		}
 
+		$url_version = self::version_from_package_url( $package );
+		if ( '' !== $url_version && $url_version !== $version ) {
+			return null;
+		}
+
 		$slug = isset( $data['slug'] ) && is_string( $data['slug'] ) && '' !== $data['slug']
 			? $data['slug']
 			: 'hunch';
@@ -216,6 +412,37 @@ final class Hunch_Updater {
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Silently restores Hunch's prior active / network-active state after a rejected package.
+	 *
+	 * Core's `Plugin_Upgrader::deactivate_plugin_before_upgrade()` runs on `upgrader_pre_install`
+	 * before `upgrader_source_selection`, and core does not reactivate the plugin when installation
+	 * aborts with a `WP_Error`.
+	 *
+	 * @param array<string,mixed> $state Captured upgrade state.
+	 */
+	private static function restore_active_state( array $state ) {
+		if ( empty( $state['was_site_active'] ) && empty( $state['was_network_active'] ) ) {
+			return;
+		}
+		$plugin_file = $state['plugin'];
+		if ( ! function_exists( 'activate_plugin' ) && defined( 'ABSPATH' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		}
+		if ( ! function_exists( 'activate_plugin' ) ) {
+			return;
+		}
+		if ( ! empty( $state['was_network_active'] ) && is_multisite() && ! is_plugin_active_for_network( $plugin_file ) ) {
+			activate_plugin( $plugin_file, '', true, true );
+		}
+		if ( ! empty( $state['was_site_active'] ) ) {
+			$active_list = get_option( 'active_plugins', array() );
+			if ( ! is_array( $active_list ) || ! in_array( $plugin_file, $active_list, true ) ) {
+				activate_plugin( $plugin_file, '', false, true );
+			}
+		}
 	}
 
 	/**

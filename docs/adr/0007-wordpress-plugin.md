@@ -159,11 +159,13 @@ regeneration. The REST API's cookie authentication requires the `wp_rest` nonce,
 to their allowed values, and all output is escaped. On the front end, PHP makes no external
 requests. Checked-in source, local builds (`npm run wordpress:build`) and PR test artifacts ship
 with `Update URI: false` and make no update requests; production GitHub Pages nightly builds stamp
-`Update URI` (`update.json`) and publish a version-bound archive (`hunch-<version>.zip`). On
-those builds, `Hunch_Updater` hooks `update_plugins_{host}` (skipped on git checkouts, accepting
-only HTTPS package URLs on the same host) and `upgrader_source_selection` (rejecting any unpacked
-archive whose `Version` header does not match the offered version or is not newer than the
-installed build).
+`Update URI` (`update.json`), publish a version-bound archive (`hunch-<version>.zip`), and retain
+recent previous versioned archives (`archives.json`) so cached update offers remain downloadable
+across deployments. On those builds, `Hunch_Updater` hooks `update_plugins_{host}` (skipped on git
+checkouts, accepting only HTTPS package URLs on the same host whose filename agrees with the
+offered version), captures the selected package on `upgrader_package_options`, and verifies the
+unpacked `hunch.php` on `upgrader_source_selection` (mapping FTP/SSH filesystem paths to
+`WP_CONTENT_DIR` before reading and restoring Hunch's prior active state if a package is rejected).
 
 ### 5. Correctness across the two languages
 

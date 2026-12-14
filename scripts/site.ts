@@ -21,6 +21,7 @@ const { values } = parseArgs({
     url: { type: 'string', default: 'http://127.0.0.1:4173/' },
     'plugin-version': { type: 'string' },
     nightly: { type: 'boolean', default: false },
+    'retain-from': { type: 'string' },
   },
 });
 const url = new URL(values.url.endsWith('/') ? values.url : `${values.url}/`);
@@ -39,6 +40,7 @@ run(
   join(OUT, 'wordpress'),
   ...(values['plugin-version'] ? ['--version', values['plugin-version']] : []),
   ...(values.nightly ? ['--nightly'] : []),
+  ...(values['retain-from'] ? ['--retain-from', values['retain-from']] : []),
 );
 console.error(`${OUT}: the front page, the demo and the WordPress plugin for ${url.href}`);
 

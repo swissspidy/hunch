@@ -8,8 +8,9 @@
  * Writes into `--out`:
  *
  * - `hunch.zip`: the plugin, as `npm run wordpress:build` makes it (stamped with `--version` when given);
- * - `hunch-<version>.zip` and `update.json` (`--nightly` on HTTPS only): the version-bound archive
- *   and WordPress Updates API payload pointing at it;
+ * - `hunch-<version>.zip`, `update.json` and `archives.json` (`--nightly` on HTTPS only): the
+ *   version-bound archive, the WordPress Updates API payload pointing at it, and the list of
+ *   retained recent archives carried forward across deployments so cached offers stay downloadable;
  * - `demo.json`: the demo's 32 articles as posts, each with its EmbeddingGemma vector from the
  *   committed embedding cache (demo/hunch-cache), so the Playground site ranks without
  *   downloading the model;
@@ -23,11 +24,17 @@ import { spawnSync } from 'node:child_process';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { crc32, inflateRawSync } from 'node:zlib';
 import { EmbeddingCache } from '../src/node/cache.ts';
 import { transformersProvider } from '../src/node/providers/transformers.ts';
 import { documentInput } from '../src/node/providers/types.ts';
 import { loadSource } from '../src/node/sources/index.ts';
 import { htmlToText } from '../src/node/text.ts';
+
+/** How many recent versioned nightly zips to keep published alongside the current one. */
+const MAX_RETAINED_ARCHIVES = 20;
+const MAX_ARCHIVE_BYTES = 5 * 1024 * 1024;
+const VERSION_PATTERN = /^[0-9A-Za-z.+-]+$/;
 
 const { values } = parseArgs({
   options: {
@@ -35,6 +42,7 @@ const { values } = parseArgs({
     out: { type: 'string', default: 'site/dist/wordpress' },
     version: { type: 'string' },
     nightly: { type: 'boolean', default: false },
+    'retain-from': { type: 'string' },
   },
 });
 const site = new URL(values.url.endsWith('/') ? values.url : `${values.url}/`);
@@ -60,6 +68,11 @@ if (zip.status !== 0) process.exit(zip.status ?? 1);
 
 if (publishUpdates) {
   await copyFile(join(out, 'hunch.zip'), join(out, versionedZip));
+  const retained = values['retain-from']
+    ? await retainPreviousArchives(values['retain-from'], out, version, MAX_RETAINED_ARCHIVES - 1)
+    : [];
+  const archives = [{ version, file: versionedZip }, ...retained];
+  await writeFile(join(out, 'archives.json'), `${JSON.stringify({ archives }, null, 2)}\n`);
   const updateInfo = {
     id: updateUri,
     slug: 'hunch',
@@ -153,4 +166,181 @@ function header(text: string, name: string): string {
 
 function escape(text: string): string {
   return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+interface ArchiveEntry {
+  version: string;
+  file: string;
+}
+
+/**
+ * Carries forward previously published version-bound archives (`hunch-<version>.zip`) from the
+ * currently live Pages directory so sites holding a cached `update.json` offer do not hit 404
+ * after a newer deploy replaces the Pages artifact.
+ */
+async function retainPreviousArchives(
+  retainFrom: string,
+  outDir: string,
+  currentVersion: string,
+  maxPrevious: number,
+): Promise<ArchiveEntry[]> {
+  const retainBase = new URL(retainFrom.endsWith('/') ? retainFrom : `${retainFrom}/`);
+  const isLoopback =
+    retainBase.protocol === 'http:' &&
+    (retainBase.hostname === '127.0.0.1' ||
+      retainBase.hostname === 'localhost' ||
+      retainBase.hostname === '[::1]');
+  if (retainBase.protocol !== 'https:' && !isLoopback) {
+    throw new Error(`Refusing non-HTTPS --retain-from URL "${retainFrom}"`);
+  }
+
+  const [archivesJson, updateJson] = await Promise.all([
+    fetchJson(new URL('archives.json', retainBase), retainBase.origin),
+    fetchJson(new URL('update.json', retainBase), retainBase.origin),
+  ]);
+
+  const rawCandidates: ArchiveEntry[] = [];
+  if (
+    updateJson &&
+    typeof updateJson === 'object' &&
+    typeof (updateJson as Record<string, unknown>).version === 'string' &&
+    typeof (updateJson as Record<string, unknown>).package === 'string'
+  ) {
+    const liveVersion = ((updateJson as Record<string, unknown>).version as string).trim();
+    const livePackage = (updateJson as Record<string, unknown>).package as string;
+    try {
+      const pkgUrl = new URL(livePackage);
+      const file = pkgUrl.pathname.split('/').pop() ?? '';
+      if (file === `hunch-${liveVersion}.zip`) {
+        rawCandidates.push({ version: liveVersion, file });
+      }
+    } catch {
+      // Ignore malformed live package URL.
+    }
+  }
+  if (
+    archivesJson &&
+    typeof archivesJson === 'object' &&
+    Array.isArray((archivesJson as Record<string, unknown>).archives)
+  ) {
+    for (const entry of (archivesJson as Record<string, unknown>).archives as unknown[]) {
+      if (
+        entry &&
+        typeof entry === 'object' &&
+        typeof (entry as Record<string, unknown>).version === 'string' &&
+        typeof (entry as Record<string, unknown>).file === 'string'
+      ) {
+        rawCandidates.push({
+          version: ((entry as Record<string, unknown>).version as string).trim(),
+          file: (entry as Record<string, unknown>).file as string,
+        });
+      }
+    }
+  }
+
+  const seen = new Set<string>([currentVersion]);
+  const kept: ArchiveEntry[] = [];
+  for (const candidate of rawCandidates) {
+    if (kept.length >= maxPrevious) break;
+    if (
+      !VERSION_PATTERN.test(candidate.version) ||
+      candidate.file !== `hunch-${candidate.version}.zip` ||
+      seen.has(candidate.version)
+    ) {
+      continue;
+    }
+    seen.add(candidate.version);
+
+    try {
+      const res = await fetch(new URL(candidate.file, retainBase), {
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok || new URL(res.url).origin !== retainBase.origin) {
+        console.error(`warning: skipping retained archive ${candidate.file} (HTTP ${res.status})`);
+        continue;
+      }
+      const contentLength = Number(res.headers.get('content-length') ?? 0);
+      if (contentLength > MAX_ARCHIVE_BYTES) {
+        console.error(
+          `warning: skipping retained archive ${candidate.file} (content-length ${contentLength})`,
+        );
+        continue;
+      }
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > MAX_ARCHIVE_BYTES) {
+        console.error(
+          `warning: skipping retained archive ${candidate.file} (unexpected size ${bytes.length})`,
+        );
+        continue;
+      }
+      if (!verifyArchiveVersion(bytes, candidate.version)) {
+        console.error(
+          `warning: skipping retained archive ${candidate.file} (version or integrity check failed)`,
+        );
+        continue;
+      }
+      await writeFile(join(outDir, candidate.file), bytes);
+      kept.push(candidate);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`warning: skipping retained archive ${candidate.file} (${message})`);
+    }
+  }
+  return kept;
+}
+
+async function fetchJson(url: URL, expectedOrigin: string): Promise<unknown> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok || new URL(res.url).origin !== expectedOrigin) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function verifyArchiveVersion(zip: Buffer, expectedVersion: string): boolean {
+  const php = readZipEntry(zip, 'hunch/hunch.php');
+  if (php === null) return false;
+  try {
+    return (
+      header(php, 'Version') === expectedVersion &&
+      php.includes(`define( 'HUNCH_VERSION', '${expectedVersion}' );`)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function readZipEntry(zip: Buffer, target: string): string | null {
+  let offset = 0;
+  while (offset + 30 <= zip.length && zip.readUInt32LE(offset) === 0x04034b50) {
+    const flags = zip.readUInt16LE(offset + 6);
+    if ((flags & 0x08) !== 0) return null; // data descriptors not used by scripts/wordpress.ts
+    const method = zip.readUInt16LE(offset + 8);
+    const expectedCrc = zip.readUInt32LE(offset + 14);
+    const compressedSize = zip.readUInt32LE(offset + 18);
+    const uncompressedSize = zip.readUInt32LE(offset + 22);
+    const nameLength = zip.readUInt16LE(offset + 26);
+    const extraLength = zip.readUInt16LE(offset + 28);
+    const nameStart = offset + 30;
+    const dataStart = nameStart + nameLength + extraLength;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > zip.length) return null;
+    const name = zip.subarray(nameStart, nameStart + nameLength).toString('utf8');
+    if (name === target) {
+      if (uncompressedSize > MAX_ARCHIVE_BYTES) return null;
+      const raw = zip.subarray(dataStart, dataEnd);
+      const data =
+        method === 0
+          ? raw
+          : method === 8
+            ? inflateRawSync(raw, { maxOutputLength: MAX_ARCHIVE_BYTES })
+            : null;
+      if (!data || data.length !== uncompressedSize || crc32(data) !== expectedCrc) return null;
+      return data.toString('utf8');
+    }
+    offset = dataEnd;
+  }
+  return null;
 }

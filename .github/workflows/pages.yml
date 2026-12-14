@@ -69,7 +69,9 @@ jobs:
           stamp="$(date -u -d "@$ts" +%Y%m%d.%H%M%S)"
           plugin_version="${base_ver}.${stamp}-${sha}"
           nightly=()
-          if [ "$EVENT_NAME" != "pull_request" ]; then nightly=(--nightly); fi
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            nightly=(--nightly --retain-from "https://${OWNER,,}.github.io${path}wordpress/")
+          fi
           node scripts/site.ts --url "https://${OWNER,,}.github.io$path" --plugin-version "$plugin_version" "${nightly[@]}"
           HUNCH_SITE_BASE="$path" npm run api
         env:
