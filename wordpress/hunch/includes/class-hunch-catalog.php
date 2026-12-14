@@ -573,6 +573,7 @@ final class Hunch_Catalog {
 	 * (posts of untranslated types are in each).
 	 *
 	 * @return array
+	 * @throws Exception When a catalog cannot be written (see Hunch_Writer::write()).
 	 */
 	private static function write() {
 		$settings  = Hunch_Settings::get();
@@ -643,38 +644,52 @@ final class Hunch_Catalog {
 		$versions = array();
 		$empty    = array();
 		foreach ( $groups as $key => $members ) {
-			$location = self::location( $key );
 			if ( ! $members ) {
-				// Retired below, once every write has succeeded: a failed write keeps the old state.
-				$empty[] = $location['dir'];
-				continue;
+				$empty[ $key ] = self::location( $key )['dir'];
 			}
-			self::prepare_dir( self::location()['dir'] );
-			$result                    = Hunch_Writer::write(
-				array(
-					'items'        => array_map(
-						static function ( $i ) use ( $items ) {
-							return $items[ $i ];
-						},
-						$members
-					),
-					'rows'         => array_map(
-						static function ( $i ) use ( $rows ) {
-							return $rows[ $i ];
-						},
-						$members
-					),
-					'dir'          => $location['dir'],
-					'model'        => self::model(),
-					'dims'         => (int) $settings['dims'],
-					'quantization' => $settings['quantization'],
-					'shard_by'     => 'none' === $settings['sections'] ? 'none' : 'section',
-				)
-			);
-			$state['catalogs'][ $key ] = $result['manifest']['version'];
-			$versions[]                = $result['manifest']['version'];
-			$state['generatedAt']      = $result['manifest']['generatedAt'];
-		}//end foreach
+		}
+		try {
+			foreach ( array_filter( $groups ) as $key => $members ) {
+				$location = self::location( $key );
+				self::prepare_dir( self::location()['dir'] );
+				$result                    = Hunch_Writer::write(
+					array(
+						'items'        => array_map(
+							static function ( $i ) use ( $items ) {
+								return $items[ $i ];
+							},
+							$members
+						),
+						'rows'         => array_map(
+							static function ( $i ) use ( $rows ) {
+								return $rows[ $i ];
+							},
+							$members
+						),
+						'dir'          => $location['dir'],
+						'model'        => self::model(),
+						'dims'         => (int) $settings['dims'],
+						'quantization' => $settings['quantization'],
+						'shard_by'     => 'none' === $settings['sections'] ? 'none' : 'section',
+					)
+				);
+				$state['catalogs'][ $key ] = $result['manifest']['version'];
+				$versions[]                = $result['manifest']['version'];
+				$state['generatedAt']      = $result['manifest']['generatedAt'];
+			}//end foreach
+		} catch ( Exception $e ) {
+			// Another catalog's write failed: a language left without posts still stops pointing at
+			// its manifest (its posts were withdrawn); the rest keeps the old state until a retry.
+			$saved = get_option( self::STATE, array() );
+			if ( $empty && is_array( $saved ) && isset( $saved['catalogs'] ) && is_array( $saved['catalogs'] ) ) {
+				$saved['catalogs'] = array_diff_key( $saved['catalogs'], $empty );
+				update_option( self::STATE, $saved, false );
+			}
+			foreach ( $empty as $dir ) {
+				self::retire( $dir );
+			}
+			throw $e;
+		}//end try
 		// Catalogs no longer written: the single one once Polylang is on, a language's once it is
 		// gone, or every language's once Polylang is off.
 		// The root's own `shards/` directory is never a catalog's: it has no manifest, and a
