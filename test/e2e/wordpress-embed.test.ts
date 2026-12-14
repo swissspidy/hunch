@@ -26,7 +26,7 @@ before(async () => {
   ]);
   server = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://x').pathname;
-    if (path === '/page') {
+    if (path === '/page' || path === '/admin/tools/page') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html>');
     } else if (path === '/assets/embed.js') {
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' }).end(embedJs);
@@ -70,10 +70,15 @@ after(async () => {
   server?.close();
 });
 
-async function runEmbed(workerUrl: string, transformersUrl: string, file: string | null = null) {
+async function runEmbed(
+  workerUrl: string,
+  transformersUrl: string,
+  file: string | null = null,
+  pagePath = '/page',
+) {
   const context = await browser.newContext(DESKTOP);
   const page = await context.newPage();
-  await page.goto(`${origin}/page`);
+  await page.goto(`${origin}${pagePath}`);
   await page.evaluate(
     ({ workerUrl, transformersUrl, file, dims }) => {
       (window as unknown as { hunchEmbedConfig: unknown }).hunchEmbedConfig = {
@@ -176,11 +181,13 @@ test('wp-admin embed.js falls back to the main thread when the worker cannot sta
 });
 
 test('wp-admin embed.js resolves script-relative transformersUrl against embed.js', async () => {
-  // Page is at /page while embed.js is at /assets/embed.js, so ../fake-transformers.js resolves
-  // to /fake-transformers.js only when resolved relative to embed.js.
+  // Page is at /admin/tools/page (where ../fake-transformers.js would 404 at /admin/fake-transformers.js),
+  // while embed.js is at /assets/embed.js (where ../fake-transformers.js resolves to /fake-transformers.js).
   const { page, close } = await runEmbed(
     `${origin}/assets/embed-worker.js`,
     '../fake-transformers.js',
+    null,
+    '/admin/tools/page',
   );
   const values = await page.evaluate(async () => {
     const embed = (window as unknown as { hunchEmbed: { embed(s: string): Promise<Float32Array> } })

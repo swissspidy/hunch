@@ -120,11 +120,10 @@ final class Hunch_Updater {
 		}
 
 		$out = array(
-			'id'         => isset( $data['id'] ) && is_string( $data['id'] ) && '' !== $data['id'] ? $data['id'] : $update_uri,
-			'slug'       => $slug,
-			'version'    => $version,
-			'package'    => $package,
-			'autoupdate' => ! isset( $data['autoupdate'] ) || (bool) $data['autoupdate'],
+			'id'      => isset( $data['id'] ) && is_string( $data['id'] ) && '' !== $data['id'] ? $data['id'] : $update_uri,
+			'slug'    => $slug,
+			'version' => $version,
+			'package' => $package,
 		);
 
 		if ( isset( $data['url'] ) && is_string( $data['url'] ) && 0 === strpos( $data['url'], 'https://' ) ) {

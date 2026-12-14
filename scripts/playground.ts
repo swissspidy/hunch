@@ -62,7 +62,6 @@ const updateInfo = {
   tested: header(readmeTxt, 'Tested up to'),
   requires: header(readmeTxt, 'Requires at least'),
   requires_php: header(readmeTxt, 'Requires PHP'),
-  autoupdate: true,
 };
 await writeFile(join(out, 'update.json'), `${JSON.stringify(updateInfo, null, 2)}\n`);
 

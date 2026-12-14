@@ -29,7 +29,7 @@ if (values.version !== undefined && !/^[0-9A-Za-z.+-]+$/.test(values.version)) {
 }
 if (values['update-uri'] !== undefined) {
   const parsed = new URL(values['update-uri']);
-  if (parsed.protocol !== 'https:' || /['\\\r\n]/.test(values['update-uri'])) {
+  if (parsed.protocol !== 'https:' || /['\\\r\n]|\*\//.test(values['update-uri'])) {
     throw new Error(`Invalid --update-uri "${values['update-uri']}"`);
   }
 }
@@ -73,11 +73,16 @@ console.log(`${values.out}: ${files.length + 1} files, ${(zip.length / 1024).toF
 function stampPluginPhp(source: string, version?: string, updateUri?: string): string {
   let out = source;
   if (version) {
-    out = replaceRequired(out, /^(\s*\* Version:\s+).+$/m, `$1${version}`, 'Version header');
+    out = replaceRequired(
+      out,
+      /^(\s*\* Version:\s+).+$/m,
+      (_, prefix) => `${prefix}${version}`,
+      'Version header',
+    );
     out = replaceRequired(
       out,
       /(define\(\s*'HUNCH_VERSION',\s*')[^']+('\s*\);)/,
-      `$1${version}$2`,
+      (_, prefix, suffix) => `${prefix}${version}${suffix}`,
       'HUNCH_VERSION',
     );
   }
@@ -85,20 +90,25 @@ function stampPluginPhp(source: string, version?: string, updateUri?: string): s
     out = replaceRequired(
       out,
       /^(\s*\* Update URI:\s+).+$/m,
-      `$1${updateUri}`,
+      (_, prefix) => `${prefix}${updateUri}`,
       'Update URI header',
     );
     out = replaceRequired(
       out,
       /(define\(\s*'HUNCH_UPDATE_URI',\s*')[^']+('\s*\);)/,
-      `$1${updateUri}$2`,
+      (_, prefix, suffix) => `${prefix}${updateUri}${suffix}`,
       'HUNCH_UPDATE_URI',
     );
   }
   return out;
 }
 
-function replaceRequired(text: string, pattern: RegExp, replacement: string, what: string): string {
+function replaceRequired(
+  text: string,
+  pattern: RegExp,
+  replacement: (match: string, ...groups: string[]) => string,
+  what: string,
+): string {
   if (!pattern.test(text)) throw new Error(`wordpress/hunch/hunch.php is missing ${what}`);
   return text.replace(pattern, replacement);
 }

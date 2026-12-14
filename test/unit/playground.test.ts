@@ -66,7 +66,6 @@ test('the Playground demo: 32 posts, nightly zip, update.json, and blueprint for
     tested: '7.1',
     requires: '6.5',
     requires_php: '7.4',
-    autoupdate: true,
   });
 
   assert.equal(

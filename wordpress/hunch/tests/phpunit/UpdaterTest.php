@@ -29,7 +29,6 @@ final class UpdaterTest extends TestCase {
 				'tested'       => '7.1',
 				'requires'     => '6.5',
 				'requires_php' => '7.4',
-				'autoupdate'   => true,
 			)
 		);
 
@@ -41,7 +40,6 @@ final class UpdaterTest extends TestCase {
 				'slug'         => 'hunch',
 				'version'      => '0.1.20261214.183502-abc1234',
 				'package'      => 'https://swissspidy.github.io/hunch/wordpress/hunch.zip',
-				'autoupdate'   => true,
 				'url'          => 'https://github.com/swissspidy/hunch',
 				'tested'       => '7.1',
 				'requires'     => '6.5',
@@ -101,14 +99,14 @@ final class UpdaterTest extends TestCase {
 		);
 	}
 
-	public function test_parse_response_drops_non_https_url() {
+	public function test_parse_response_drops_non_https_url_and_does_not_force_autoupdate() {
 		$parsed = Hunch_Updater::parse_response(
 			(string) json_encode(
 				array(
 					'version'    => '0.2.0',
 					'package'    => 'https://swissspidy.github.io/hunch/wordpress/hunch.zip',
 					'url'        => 'javascript:alert(1)',
-					'autoupdate' => false,
+					'autoupdate' => true,
 				)
 			),
 			self::UPDATE_URI
@@ -116,6 +114,6 @@ final class UpdaterTest extends TestCase {
 
 		$this->assertIsArray( $parsed );
 		$this->assertArrayNotHasKey( 'url', $parsed );
-		$this->assertFalse( $parsed['autoupdate'] );
+		$this->assertArrayNotHasKey( 'autoupdate', $parsed );
 	}
 }
