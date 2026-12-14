@@ -39,6 +39,7 @@ final class Hunch_Catalog {
 		add_action( 'transition_post_status', array( __CLASS__, 'on_transition' ), 10, 3 );
 		add_action( 'wp_update_comment_count', array( __CLASS__, 'on_comment_count' ) );
 		add_action( 'update_option_' . Hunch_Settings::OPTION, array( __CLASS__, 'schedule' ) );
+		add_action( 'admin_init', array( __CLASS__, 'check_languages' ) );
 	}
 
 	/**
@@ -390,14 +391,9 @@ final class Hunch_Catalog {
 	 * @return string|null
 	 */
 	public static function manifest_url( $language = null ) {
-		$state = get_option( self::STATE, array() );
-		$key   = self::languages() ? (string) ( null === $language ? self::current_language() : $language ) : '';
-		if ( isset( $state['catalogs'] ) && is_array( $state['catalogs'] ) ) {
-			$version = isset( $state['catalogs'][ $key ] ) ? $state['catalogs'][ $key ] : null;
-		} else {
-			// State written before catalogs were per language: the site's single catalog.
-			$version = '' === $key && ! empty( $state['version'] ) ? $state['version'] : null;
-		}
+		$key      = self::languages() ? (string) ( null === $language ? self::current_language() : $language ) : '';
+		$catalogs = self::saved_catalogs();
+		$version  = isset( $catalogs[ $key ] ) ? $catalogs[ $key ] : null;
 		if ( empty( $version ) ) {
 			return null;
 		}
@@ -640,11 +636,11 @@ final class Hunch_Catalog {
 			'pending'     => $pending,
 			'generatedAt' => Hunch_Format::iso_time( time() ),
 			'catalogs'    => array(),
+			'languages'   => $keys,
 		);
 		// Each catalog is written on its own: a failure in one leaves the others (and the clean-up
 		// below) to go ahead, and the saved state names the manifests actually on disk.
-		$saved  = get_option( self::STATE, array() );
-		$saved  = is_array( $saved ) && isset( $saved['catalogs'] ) && is_array( $saved['catalogs'] ) ? $saved['catalogs'] : array();
+		$saved  = self::saved_catalogs();
 		$empty  = array();
 		$errors = array();
 		foreach ( $groups as $key => $members ) {
@@ -715,6 +711,41 @@ final class Hunch_Catalog {
 		}
 		update_option( self::STATE, $state, false );
 		return $state;
+	}
+
+	/**
+	 * The catalogs of the saved state, by key. State written before catalogs were per language
+	 * holds only the site's single catalog's version.
+	 *
+	 * @return array<string, string>
+	 */
+	private static function saved_catalogs() {
+		$state = get_option( self::STATE, array() );
+		if ( ! is_array( $state ) ) {
+			return array();
+		}
+		if ( isset( $state['catalogs'] ) && is_array( $state['catalogs'] ) ) {
+			return $state['catalogs'];
+		}
+		return empty( $state['version'] ) ? array() : array( '' => (string) $state['version'] );
+	}
+
+	/**
+	 * Polylang turned on or off, or a language added or removed: the published catalogs no longer
+	 * match the languages, so a regeneration is scheduled (checked in wp-admin).
+	 */
+	public static function check_languages() {
+		$state = get_option( self::STATE, array() );
+		if ( ! is_array( $state ) || empty( $state['version'] ) ) {
+			return;
+		}
+		$expected = self::languages() ? self::languages() : array( '' );
+		// The languages the last run wrote for (a language without posts has no catalog); state
+		// from before per-language catalogs was written for the single one.
+		$written = isset( $state['languages'] ) && is_array( $state['languages'] ) ? $state['languages'] : array( '' );
+		if ( array_diff( $expected, $written ) || array_diff( $written, $expected ) ) {
+			self::schedule();
+		}
 	}
 
 	/**

@@ -65,7 +65,7 @@ Hunch sends nothing, so it can't count clicks itself. The lists fire a `hunch:cl
 
 = Does it work with Polylang? =
 
-Yes. With Polylang active, each language gets its own index in `wp-content/uploads/hunch/<language>/`, and the lists only show posts in the language of the page: related posts never suggest a post in another language, nor the post's own translation. Posts of types Polylang doesn't translate appear in every language. Vectors are per post, so turning Polylang on or adding a language rewrites the files without embedding anything again (at the next publish or **Build index**).
+Yes. With Polylang active, each language gets its own index in `wp-content/uploads/hunch/<language>/`, and the lists only show posts in the language of the page: related posts never suggest a post in another language, nor the post's own translation. Posts of types Polylang doesn't translate appear in every language. Vectors are per post, so turning Polylang on or off, or adding or removing a language, rewrites the files without embedding anything again (shortly after the next visit to wp-admin).
 
 = What does the visitor's browser download? =
 
