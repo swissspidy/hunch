@@ -36,9 +36,9 @@ the signals and the ranking function are specified in
 
 **Where it fits:** Hunch's sweet spot is roughly **50 to 5,000 items**—blogs, documentation
 sites and independent publications. At 500 to 5,000 items, the catalog is about 130 KB to
-1.3 MB gzipped across section shards (same-section related posts fetch only one shard), and
-ranking takes 1 to 4 ms. Beyond ~10,000 items, network transfer dominates—100,000 items is about
-26.5 MB gzipped even though the SIMD kernel ranks it in milliseconds
+1.3 MB gzipped across section shards (same-section related posts fetch only that section's
+shards), and ranking takes 1 to 4 ms. Beyond ~10,000 items, network transfer dominates—100,000
+items is about 26.5 MB gzipped even though the SIMD kernel ranks it in milliseconds
 ([ADR 0010](docs/adr/0010-columnar-catalog-simd.md),
 [ADR 0011](docs/adr/0011-shard-columns.md)). At that scale, server-side retrieval makes more
 sense than shipping the whole catalog to the browser.
@@ -200,9 +200,10 @@ consent setting of your choice ([ADR 0007](docs/adr/0007-wordpress-plugin.md)).
 
 **Try it:** [in WordPress Playground](https://swissspidy.github.io/hunch/wordpress/playground.html),
 a demo site in your browser with the demo's articles already embedded, or
-[download the latest build](https://swissspidy.github.io/hunch/wordpress/hunch.zip) and upload it
-under Plugins → Add New. On your own site, **Build index** under Settings → Hunch embeds the posts
-you already have.
+[download the latest nightly build](https://swissspidy.github.io/hunch/wordpress/hunch.zip) and
+upload it under Plugins → Add New (it hooks into WordPress's `Update URI` updater, so installed
+sites receive new builds automatically). On your own site, **Build index** under Settings → Hunch
+embeds the posts you already have.
 
 ## The demo
 

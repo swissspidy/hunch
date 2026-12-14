@@ -36,6 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # latest commit touching the WordPress plugin, for its nightly version
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -47,21 +48,39 @@ jobs:
       - run: npm ci
       # TypeDoc and the TypeScript 6 it needs, apart from the package's TypeScript 7.
       - run: npm ci --prefix docs/api --ignore-scripts
-      # The front page at /, the demo at /demo/ and the WordPress plugin with its Playground demo
-      # at /wordpress/, into site/dist, then the API reference into site/dist/api (it fails on
-      # an undocumented export or a broken link; its links to the front page and the demo follow
-      # the site's path). A <owner>.github.io repository is a user site, published at the root;
-      # any other is a project site under /<repository>/. The demos' vectors come from the
-      # committed embedding cache: this fails rather than downloading the model if the feed
-      # changed without the cache (run `npm run demo` locally and commit demo/hunch-cache).
+      # The front page at /, the demo at /demo/ and the WordPress plugin (with update.json for
+      # WordPress's Update URI updater and its Playground demo) at /wordpress/, into site/dist,
+      # then the API reference into site/dist/api (it fails on an undocumented export or a broken
+      # link; its links to the front page and the demo follow the site's path). A <owner>.github.io
+      # repository is a user site, published at the root; any other is a project site under
+      # /<repository>/. The demos' vectors come from the committed embedding cache: this fails
+      # rather than downloading the model if the feed changed without the cache (run `npm run demo`
+      # locally and commit demo/hunch-cache).
       - run: |
           path=/
           if [ "${REPOSITORY,,}" != "${OWNER,,}.github.io" ]; then path="/$REPOSITORY/"; fi
-          node scripts/site.ts --url "https://${OWNER,,}.github.io$path"
+          base_ver="$(sed -n 's/^ \* Version:[[:space:]]*\([0-9]\+\.[0-9]\+\).*/\1/p' wordpress/hunch/hunch.php)"
+          info="$(git log -1 --format='%ct %h' -- wordpress/hunch src/client src/elements src/format src/rank src/digest scripts/bundle.ts scripts/wordpress.ts)"
+          if [ -z "$info" ]; then
+            info="$(git log -1 --format='%ct %h')"
+          fi
+          ts="${info%% *}"
+          sha="${info#* }"
+          stamp="$(date -u -d "@$ts" +%Y%m%d.%H%M%S)"
+          plugin_version="${base_ver}.${stamp}-${sha}"
+          node scripts/site.ts --url "https://${OWNER,,}.github.io$path" --plugin-version "$plugin_version"
           HUNCH_SITE_BASE="$path" npm run api
         env:
           OWNER: ${{ github.repository_owner }}
           REPOSITORY: ${{ github.event.repository.name }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hunch-wordpress-plugin
+          path: |
+            site/dist/wordpress/hunch.zip
+            site/dist/wordpress/update.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.event_name != 'pull_request'
         with:

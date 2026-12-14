@@ -174,3 +174,20 @@ test('wp-admin embed.js falls back to the main thread when the worker cannot sta
   assert.equal(values[2], 8);
   await close();
 });
+
+test('wp-admin embed.js resolves script-relative transformersUrl against embed.js', async () => {
+  // Page is at /page while embed.js is at /assets/embed.js, so ../fake-transformers.js resolves
+  // to /fake-transformers.js only when resolved relative to embed.js.
+  const { page, close } = await runEmbed(
+    `${origin}/assets/embed-worker.js`,
+    '../fake-transformers.js',
+  );
+  const values = await page.evaluate(async () => {
+    const embed = (window as unknown as { hunchEmbed: { embed(s: string): Promise<Float32Array> } })
+      .hunchEmbed;
+    return Array.from(await embed.embed('relative'));
+  });
+  assert.equal(values[0], 1, 'ran inside the Web Worker');
+  assert.equal(values[1], 'relative'.length);
+  await close();
+});

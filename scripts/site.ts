@@ -17,7 +17,10 @@ import { parseArgs } from 'node:util';
 
 const OUT = 'site/dist';
 const { values } = parseArgs({
-  options: { url: { type: 'string', default: 'http://127.0.0.1:4173/' } },
+  options: {
+    url: { type: 'string', default: 'http://127.0.0.1:4173/' },
+    'plugin-version': { type: 'string' },
+  },
 });
 const url = new URL(values.url.endsWith('/') ? values.url : `${values.url}/`);
 
@@ -27,7 +30,14 @@ for (const file of ['index.html', 'site.css', 'hunch.svg']) {
   await cp(join('site', file), join(OUT, file));
 }
 run('scripts/demo.ts', '--base', `${url.pathname}demo/`, '--out', join(OUT, 'demo'));
-run('scripts/playground.ts', '--url', url.href, '--out', join(OUT, 'wordpress'));
+run(
+  'scripts/playground.ts',
+  '--url',
+  url.href,
+  '--out',
+  join(OUT, 'wordpress'),
+  ...(values['plugin-version'] ? ['--version', values['plugin-version']] : []),
+);
 console.error(`${OUT}: the front page, the demo and the WordPress plugin for ${url.href}`);
 
 function run(script: string, ...args: string[]): void {

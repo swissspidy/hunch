@@ -1,11 +1,13 @@
 /**
- * The WordPress plugin on the Pages site: the zip, and a WordPress Playground demo of it.
+ * The WordPress plugin on the Pages site: the nightly zip, its `update.json` for WordPress's
+ * native Update URI updater, and a WordPress Playground demo of it.
  *
- *   node scripts/playground.ts --url https://example.github.io/hunch/ [--out site/dist/wordpress]
+ *   node scripts/playground.ts --url https://example.github.io/hunch/ [--out site/dist/wordpress] [--version <ver>]
  *
  * Writes into `--out`:
  *
- * - `hunch.zip`: the plugin, as `npm run wordpress:build` makes it;
+ * - `hunch.zip`: the plugin, as `npm run wordpress:build` makes it (stamped with `--version` when given);
+ * - `update.json`: the WordPress Updates API payload pointing at `hunch.zip`;
  * - `demo.json`: the demo's 32 articles as posts, each with its EmbeddingGemma vector from the
  *   committed embedding cache (demo/hunch-cache), so the Playground site ranks without
  *   downloading the model;
@@ -16,7 +18,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { EmbeddingCache } from '../src/node/cache.ts';
@@ -29,6 +31,7 @@ const { values } = parseArgs({
   options: {
     url: { type: 'string', default: 'http://127.0.0.1:4173/' },
     out: { type: 'string', default: 'site/dist/wordpress' },
+    version: { type: 'string' },
   },
 });
 const site = new URL(values.url.endsWith('/') ? values.url : `${values.url}/`);
@@ -36,10 +39,32 @@ const base = new URL('wordpress/', site);
 const out = values.out;
 await mkdir(out, { recursive: true });
 
-// The plugin's zip.
-const zip = spawnSync(process.execPath, ['scripts/wordpress.ts'], { stdio: 'inherit' });
+const [pluginPhp, readmeTxt] = await Promise.all([
+  readFile('wordpress/hunch/hunch.php', 'utf8'),
+  readFile('wordpress/hunch/readme.txt', 'utf8'),
+]);
+const version = values.version ?? header(pluginPhp, 'Version');
+const updateUri = new URL('update.json', base).href;
+const packageUrl = new URL('hunch.zip', base).href;
+
+// The plugin's zip, stamped with the build version (and Update URI on HTTPS Pages deploys).
+const zipArgs = ['scripts/wordpress.ts', '--out', join(out, 'hunch.zip'), '--version', version];
+if (site.protocol === 'https:') zipArgs.push('--update-uri', updateUri);
+const zip = spawnSync(process.execPath, zipArgs, { stdio: 'inherit' });
 if (zip.status !== 0) process.exit(zip.status ?? 1);
-await copyFile('wordpress/hunch.zip', join(out, 'hunch.zip'));
+
+const updateInfo = {
+  id: updateUri,
+  slug: 'hunch',
+  version,
+  url: header(pluginPhp, 'Plugin URI'),
+  package: packageUrl,
+  tested: header(readmeTxt, 'Tested up to'),
+  requires: header(readmeTxt, 'Requires at least'),
+  requires_php: header(readmeTxt, 'Requires PHP'),
+  autoupdate: true,
+};
+await writeFile(join(out, 'update.json'), `${JSON.stringify(updateInfo, null, 2)}\n`);
 
 // The demo's articles, with the vectors the plugin would store for them. A post's content is its
 // text in one paragraph, so the plugin's input for it (title and plain text in the document
@@ -112,6 +137,12 @@ await writeFile(
 `,
 );
 console.error(`${out}: the plugin, a demo of ${posts.length} posts and its Playground blueprint`);
+
+function header(text: string, name: string): string {
+  const match = new RegExp(`^(?:\\s*\\*\\s*)?${name}:\\s*(.+)$`, 'm').exec(text);
+  if (!match?.[1]) throw new Error(`Missing "${name}:" header`);
+  return match[1].trim();
+}
 
 function escape(text: string): string {
   return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);

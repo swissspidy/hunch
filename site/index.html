@@ -69,9 +69,9 @@
           <li>
             <h3>Publish</h3>
             <p>
-              It writes a small <code>manifest.json</code> and one binary shard per section: static
-              files next to your site, about 260 KB gzipped per 1,000 items. Built for sites of
-              roughly 50 to 5,000 posts on any host or CDN.
+              It writes a small <code>manifest.json</code> and binary shards split by section:
+              static files next to your site, about 260 KB gzipped per 1,000 items. Built for sites
+              of roughly 50 to 5,000 posts on any host or CDN.
             </p>
           </li>
           <li>
@@ -188,7 +188,8 @@ export default defineConfig({
               <a class="button" href="wordpress/hunch.zip" download>Download the plugin</a>
             </p>
             <p>
-              The download is the latest build from <code>main</code>. In WordPress Playground, a
+              The download is the latest nightly build from <code>main</code> and hooks into
+              WordPress’s Updates API so installed sites stay up to date. In WordPress Playground, a
               demo site with the demo’s articles runs in your browser, its posts already embedded.
               <a href="https://github.com/swissspidy/hunch/blob/main/wordpress/hunch/readme.txt"
                 >The plugin’s readme</a

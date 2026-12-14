@@ -13,6 +13,7 @@
 (function () {
   'use strict';
   const config = window.hunchEmbedConfig;
+  const scriptBase = (document.currentScript && document.currentScript.src) || window.location.href;
   let mainLoaded;
   let workerPromise;
   let workerUnavailable = false;
@@ -22,7 +23,7 @@
   function resolvedConfig() {
     return {
       model: config.model,
-      transformersUrl: new URL(config.transformersUrl, window.location.href).href,
+      transformersUrl: new URL(config.transformersUrl, scriptBase).href,
     };
   }
 

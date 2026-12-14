@@ -2,17 +2,37 @@
  * `npm run wordpress:build`: bundles the script-tag client into the WordPress plugin
  * (wordpress/hunch/assets/hunch.global.js, the same bundle as dist/hunch.global.js) and
  * zips the plugin for upload: wordpress/hunch.zip, without its tests and dev tools (ADR 0007).
+ *
+ *   node scripts/wordpress.ts [--out wordpress/hunch.zip] [--version <ver>] [--update-uri <url>]
  */
 
-import { readdir, readFile, writeFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, sep } from 'node:path';
+import { parseArgs } from 'node:util';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { bundleGlobal } from './bundle.ts';
 
 const PLUGIN = 'wordpress/hunch';
-const ZIP = 'wordpress/hunch.zip';
 /** What the plugin ships: the rest of the directory is for development. */
 const SHIPPED = ['hunch.php', 'uninstall.php', 'readme.txt', 'includes', 'assets'];
+
+const { values } = parseArgs({
+  options: {
+    out: { type: 'string', default: 'wordpress/hunch.zip' },
+    version: { type: 'string' },
+    'update-uri': { type: 'string' },
+  },
+});
+
+if (values.version !== undefined && !/^[0-9A-Za-z.+-]+$/.test(values.version)) {
+  throw new Error(`Invalid --version "${values.version}"`);
+}
+if (values['update-uri'] !== undefined) {
+  const parsed = new URL(values['update-uri']);
+  if (parsed.protocol !== 'https:' || /['\\\r\n]/.test(values['update-uri'])) {
+    throw new Error(`Invalid --update-uri "${values['update-uri']}"`);
+  }
+}
 
 await bundleGlobal(join(PLUGIN, 'assets', 'hunch.global.js'));
 
@@ -28,18 +48,60 @@ for (const entry of SHIPPED) {
 }
 files.sort();
 
+const entries = await Promise.all(
+  files.map(async (file) => {
+    const name = `hunch/${relative(PLUGIN, file).split(sep).join('/')}`;
+    let data = await readFile(file);
+    if (name === 'hunch/hunch.php' && (values.version || values['update-uri'])) {
+      data = Buffer.from(
+        stampPluginPhp(data.toString('utf8'), values.version, values['update-uri']),
+        'utf8',
+      );
+    }
+    return { name, data };
+  }),
+);
 const zip = zipFiles([
-  ...(await Promise.all(
-    files.map(async (file) => ({
-      name: `hunch/${relative(PLUGIN, file).split(sep).join('/')}`,
-      data: await readFile(file),
-    })),
-  )),
+  ...entries,
   // The repository's Apache-2.0 license, at the plugin's root.
   { name: 'hunch/LICENSE', data: await readFile('LICENSE') },
 ]);
-await writeFile(ZIP, zip);
-console.log(`${ZIP}: ${files.length + 1} files, ${(zip.length / 1024).toFixed(1)} KB`);
+await mkdir(dirname(values.out), { recursive: true });
+await writeFile(values.out, zip);
+console.log(`${values.out}: ${files.length + 1} files, ${(zip.length / 1024).toFixed(1)} KB`);
+
+function stampPluginPhp(source: string, version?: string, updateUri?: string): string {
+  let out = source;
+  if (version) {
+    out = replaceRequired(out, /^(\s*\* Version:\s+).+$/m, `$1${version}`, 'Version header');
+    out = replaceRequired(
+      out,
+      /(define\(\s*'HUNCH_VERSION',\s*')[^']+('\s*\);)/,
+      `$1${version}$2`,
+      'HUNCH_VERSION',
+    );
+  }
+  if (updateUri) {
+    out = replaceRequired(
+      out,
+      /^(\s*\* Update URI:\s+).+$/m,
+      `$1${updateUri}`,
+      'Update URI header',
+    );
+    out = replaceRequired(
+      out,
+      /(define\(\s*'HUNCH_UPDATE_URI',\s*')[^']+('\s*\);)/,
+      `$1${updateUri}$2`,
+      'HUNCH_UPDATE_URI',
+    );
+  }
+  return out;
+}
+
+function replaceRequired(text: string, pattern: RegExp, replacement: string, what: string): string {
+  if (!pattern.test(text)) throw new Error(`wordpress/hunch/hunch.php is missing ${what}`);
+  return text.replace(pattern, replacement);
+}
 
 /** A plain zip archive (deflate), with a fixed date so the same files give the same bytes. */
 function zipFiles(entries: { name: string; data: Buffer }[]): Buffer {
