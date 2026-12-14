@@ -57,7 +57,7 @@ The manifest should be served with a short cache lifetime and the shards with a 
 
 = Does my server send anything anywhere? =
 
-No post text or visitor data leaves your site. On the front end, PHP makes no external requests; in wp-admin, WordPress checks `https://swissspidy.github.io/hunch/wordpress/update.json` for newer nightly builds (skipped on git checkouts). When you embed posts in wp-admin, your browser loads Transformers.js (from jsDelivr by default; you can host it yourself and change the URL in the settings) and the model's weights from the Hugging Face Hub. Those requests carry no post text.
+No post text or visitor data leaves your site. On the front end, PHP makes no external requests; in wp-admin, nightly builds downloaded from GitHub Pages check `https://swissspidy.github.io/hunch/wordpress/update.json` for newer builds (local builds and git checkouts do not). When you embed posts in wp-admin, your browser loads Transformers.js (from jsDelivr by default; you can host it yourself and change the URL in the settings) and the model's weights from the Hugging Face Hub. Those requests carry no post text.
 
 = Can I see whether visitors click the recommendations? =
 

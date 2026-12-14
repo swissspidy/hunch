@@ -12,7 +12,7 @@
  * License:           Apache-2.0
  * License URI:       https://www.apache.org/licenses/LICENSE-2.0
  * Text Domain:       hunch
- * Update URI:        https://swissspidy.github.io/hunch/wordpress/update.json
+ * Update URI:        false
  *
  * @package Hunch
  */
@@ -20,7 +20,7 @@
 defined( 'ABSPATH' ) || exit;
 
 define( 'HUNCH_VERSION', '0.1.0' );
-define( 'HUNCH_UPDATE_URI', 'https://swissspidy.github.io/hunch/wordpress/update.json' );
+define( 'HUNCH_UPDATE_URI', '' );
 define( 'HUNCH_FILE', __FILE__ );
 define( 'HUNCH_DIR', __DIR__ );
 

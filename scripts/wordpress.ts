@@ -95,7 +95,7 @@ function stampPluginPhp(source: string, version?: string, updateUri?: string): s
     );
     out = replaceRequired(
       out,
-      /(define\(\s*'HUNCH_UPDATE_URI',\s*')[^']+('\s*\);)/,
+      /(define\(\s*'HUNCH_UPDATE_URI',\s*')[^']*('\s*\);)/,
       (_, prefix, suffix) => `${prefix}${updateUri}${suffix}`,
       'HUNCH_UPDATE_URI',
     );
