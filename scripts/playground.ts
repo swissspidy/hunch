@@ -1,13 +1,15 @@
 /**
- * The WordPress plugin on the Pages site: the nightly zip, its `update.json` for WordPress's
- * native Update URI updater, and a WordPress Playground demo of it.
+ * The WordPress plugin on the Pages site: the plugin zip, its WordPress Playground demo, and
+ * (with `--nightly` on an HTTPS Pages URL) a version-bound archive plus `update.json` for
+ * WordPress's native `Update URI` updater.
  *
- *   node scripts/playground.ts --url https://example.github.io/hunch/ [--out site/dist/wordpress] [--version <ver>]
+ *   node scripts/playground.ts --url https://example.github.io/hunch/ [--out site/dist/wordpress] [--version <ver>] [--nightly]
  *
  * Writes into `--out`:
  *
  * - `hunch.zip`: the plugin, as `npm run wordpress:build` makes it (stamped with `--version` when given);
- * - `update.json`: the WordPress Updates API payload pointing at `hunch.zip`;
+ * - `hunch-<version>.zip` and `update.json` (`--nightly` on HTTPS only): the version-bound archive
+ *   and WordPress Updates API payload pointing at it;
  * - `demo.json`: the demo's 32 articles as posts, each with its EmbeddingGemma vector from the
  *   committed embedding cache (demo/hunch-cache), so the Playground site ranks without
  *   downloading the model;
@@ -32,6 +34,7 @@ const { values } = parseArgs({
     url: { type: 'string', default: 'http://127.0.0.1:4173/' },
     out: { type: 'string', default: 'site/dist/wordpress' },
     version: { type: 'string' },
+    nightly: { type: 'boolean', default: false },
   },
 });
 const site = new URL(values.url.endsWith('/') ? values.url : `${values.url}/`);
@@ -44,26 +47,31 @@ const [pluginPhp, readmeTxt] = await Promise.all([
   readFile('wordpress/hunch/readme.txt', 'utf8'),
 ]);
 const version = values.version ?? header(pluginPhp, 'Version');
+const publishUpdates = values.nightly && site.protocol === 'https:';
 const updateUri = new URL('update.json', base).href;
-const packageUrl = new URL('hunch.zip', base).href;
+const versionedZip = `hunch-${version}.zip`;
 
-// The plugin's zip, stamped with the build version (and Update URI on HTTPS Pages deploys).
+// The plugin's zip: stamped with --version, and enrolled in Update URI only on production
+// nightly builds (ordinary local builds and PR test builds keep `Update URI: false`).
 const zipArgs = ['scripts/wordpress.ts', '--out', join(out, 'hunch.zip'), '--version', version];
-if (site.protocol === 'https:') zipArgs.push('--update-uri', updateUri);
+if (publishUpdates) zipArgs.push('--update-uri', updateUri);
 const zip = spawnSync(process.execPath, zipArgs, { stdio: 'inherit' });
 if (zip.status !== 0) process.exit(zip.status ?? 1);
 
-const updateInfo = {
-  id: updateUri,
-  slug: 'hunch',
-  version,
-  url: header(pluginPhp, 'Plugin URI'),
-  package: packageUrl,
-  tested: header(readmeTxt, 'Tested up to'),
-  requires: header(readmeTxt, 'Requires at least'),
-  requires_php: header(readmeTxt, 'Requires PHP'),
-};
-await writeFile(join(out, 'update.json'), `${JSON.stringify(updateInfo, null, 2)}\n`);
+if (publishUpdates) {
+  await copyFile(join(out, 'hunch.zip'), join(out, versionedZip));
+  const updateInfo = {
+    id: updateUri,
+    slug: 'hunch',
+    version,
+    url: header(pluginPhp, 'Plugin URI'),
+    package: new URL(versionedZip, base).href,
+    tested: header(readmeTxt, 'Tested up to'),
+    requires: header(readmeTxt, 'Requires at least'),
+    requires_php: header(readmeTxt, 'Requires PHP'),
+  };
+  await writeFile(join(out, 'update.json'), `${JSON.stringify(updateInfo, null, 2)}\n`);
+}
 
 // The demo's articles, with the vectors the plugin would store for them. A post's content is its
 // text in one paragraph, so the plugin's input for it (title and plain text in the document

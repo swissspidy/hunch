@@ -14,7 +14,7 @@ defined( 'ABSPATH' ) || defined( 'HUNCH_STANDALONE' ) || exit;
 final class Hunch_Updater {
 
 	/**
-	 * Registers the WordPress update filter for the plugin's Update URI host.
+	 * Registers the WordPress update filter and package version guard for the Update URI host.
 	 */
 	public static function init() {
 		$host = self::update_host();
@@ -22,6 +22,7 @@ final class Hunch_Updater {
 			return;
 		}
 		add_filter( 'update_plugins_' . $host, array( __CLASS__, 'filter_update' ), 10, 3 );
+		add_filter( 'upgrader_source_selection', array( __CLASS__, 'verify_source_selection' ), 10, 4 );
 	}
 
 	/**
@@ -83,6 +84,84 @@ final class Hunch_Updater {
 
 		$parsed = self::parse_response( wp_remote_retrieve_body( $response ), $uri );
 		return null !== $parsed ? $parsed : $update;
+	}
+
+	/**
+	 * Verifies that an unpacked update package matches the version WordPress approved.
+	 *
+	 * Runs only for Plugins-screen / automatic updates of this plugin whose transient offer points
+	 * to our Update URI host; manual ZIP uploads do not set `$hook_extra['plugin']` and pass through.
+	 *
+	 * @param string|WP_Error $source        File source location.
+	 * @param string          $remote_source Remote file source location.
+	 * @param WP_Upgrader     $upgrader      Upgrader instance.
+	 * @param array           $hook_extra    Extra arguments passed to hooked filters.
+	 * @return string|WP_Error The source path, or a WP_Error if the package version disagrees.
+	 */
+	public static function verify_source_selection( $source, $remote_source, $upgrader, $hook_extra ) {
+		unset( $remote_source, $upgrader );
+		if ( is_wp_error( $source ) || ! is_string( $source ) ) {
+			return $source;
+		}
+		$plugin_file = plugin_basename( HUNCH_FILE );
+		if ( ! is_array( $hook_extra ) || empty( $hook_extra['plugin'] ) || $plugin_file !== $hook_extra['plugin'] ) {
+			return $source;
+		}
+		$transient = get_site_transient( 'update_plugins' );
+		$offer     = ( is_object( $transient ) && isset( $transient->response[ $plugin_file ] ) )
+			? $transient->response[ $plugin_file ]
+			: null;
+		if ( ! is_object( $offer ) || empty( $offer->package ) || empty( $offer->new_version ) ) {
+			return $source;
+		}
+		if ( ! self::is_allowed_package_url( (string) $offer->package, HUNCH_UPDATE_URI ) ) {
+			return $source;
+		}
+
+		$plugin_path = trailingslashit( $source ) . 'hunch.php';
+		if ( ! is_readable( $plugin_path ) ) {
+			return new WP_Error(
+				'hunch_invalid_package',
+				__( 'The downloaded Hunch package is missing hunch.php.', 'hunch' )
+			);
+		}
+		$headers = get_file_data( $plugin_path, array( 'Version' => 'Version' ), 'plugin' );
+		$check   = self::check_package_version( $headers['Version'], (string) $offer->new_version, HUNCH_VERSION );
+		if ( true !== $check ) {
+			return new WP_Error( 'hunch_version_mismatch', $check );
+		}
+		return $source;
+	}
+
+	/**
+	 * Checks that an unpacked archive's Version header matches the offered version and is newer
+	 * than the currently installed version.
+	 *
+	 * @param string $actual   Version header from the unpacked package.
+	 * @param string $expected Version WordPress approved from update.json.
+	 * @param string $current  Currently installed plugin version.
+	 * @return true|string True when valid, or an error message.
+	 */
+	public static function check_package_version( $actual, $expected, $current ) {
+		$actual   = is_string( $actual ) ? trim( $actual ) : '';
+		$expected = is_string( $expected ) ? trim( $expected ) : '';
+		$current  = is_string( $current ) ? trim( $current ) : '';
+
+		if ( '' === $actual || '' === $expected || $actual !== $expected ) {
+			return sprintf(
+				'Downloaded Hunch package version (%s) does not match offered version (%s). Check for updates and try again.',
+				'' !== $actual ? $actual : 'unknown',
+				'' !== $expected ? $expected : 'unknown'
+			);
+		}
+		if ( '' !== $current && ! version_compare( $actual, $current, '>' ) ) {
+			return sprintf(
+				'Downloaded Hunch package version (%s) is not newer than the installed version (%s).',
+				$actual,
+				$current
+			);
+		}
+		return true;
 	}
 
 	/**

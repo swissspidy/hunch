@@ -36,15 +36,22 @@ test('the Playground demo: 32 posts, nightly zip, update.json, and blueprint for
       out,
       '--version',
       nightly,
+      '--nightly',
     ],
     { encoding: 'utf8' },
   );
   assert.equal(run.status, 0, run.stderr);
-  assert.ok((await stat(join(out, 'hunch.zip'))).size > 10_000);
+  const zipBytes = await readFile(join(out, 'hunch.zip'));
+  assert.ok(zipBytes.length > 10_000);
   // Stamping the zip leaves the source file in the working tree untouched.
   assert.equal(await readFile('wordpress/hunch/hunch.php', 'utf8'), originalPhp);
 
-  const zippedPhp = readZipEntry(await readFile(join(out, 'hunch.zip')), 'hunch/hunch.php');
+  // Version-bound archive matches hunch.zip byte for byte.
+  const versionedName = `hunch-${nightly}.zip`;
+  const versionedBytes = await readFile(join(out, versionedName));
+  assert.ok(versionedBytes.equals(zipBytes));
+
+  const zippedPhp = readZipEntry(zipBytes, 'hunch/hunch.php');
   assert.match(zippedPhp, new RegExp(`\\* Version:\\s+${nightly.replace(/[.+]/g, '\\$&')}$`, 'm'));
   assert.ok(zippedPhp.includes(`define( 'HUNCH_VERSION', '${nightly}' );`));
   assert.ok(
@@ -62,7 +69,7 @@ test('the Playground demo: 32 posts, nightly zip, update.json, and blueprint for
     slug: 'hunch',
     version: nightly,
     url: 'https://github.com/swissspidy/hunch',
-    package: 'https://example.github.io/hunch/wordpress/hunch.zip',
+    package: `https://example.github.io/hunch/wordpress/${versionedName}`,
     tested: '7.1',
     requires: '6.5',
     requires_php: '7.4',
@@ -98,4 +105,54 @@ test('the Playground demo: 32 posts, nightly zip, update.json, and blueprint for
       `https://playground.wordpress.net/?blueprint-url=${encodeURIComponent('https://example.github.io/hunch/wordpress/blueprint.json')}`,
     ),
   );
+});
+
+test('non-nightly builds (PR artifacts and ordinary zips) stay opted out of the nightly update feed', async () => {
+  const out = await tempDir();
+  const prVersion = '0.1.20261214.183502-pr12345';
+  const run = spawnSync(
+    process.execPath,
+    [
+      'scripts/playground.ts',
+      '--url',
+      'https://example.github.io/hunch',
+      '--out',
+      out,
+      '--version',
+      prVersion,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  const zippedPhp = readZipEntry(await readFile(join(out, 'hunch.zip')), 'hunch/hunch.php');
+  assert.ok(zippedPhp.includes(`define( 'HUNCH_VERSION', '${prVersion}' );`));
+  assert.ok(zippedPhp.includes('Update URI:        false'));
+  assert.ok(zippedPhp.includes("define( 'HUNCH_UPDATE_URI', '' );"));
+  await assert.rejects(stat(join(out, 'update.json')));
+  await assert.rejects(stat(join(out, `hunch-${prVersion}.zip`)));
+
+  // scripts/wordpress.ts rejects docblock comment terminators and keeps $& literal.
+  const bad = spawnSync(
+    process.execPath,
+    [
+      'scripts/wordpress.ts',
+      '--out',
+      join(out, 'bad.zip'),
+      '--update-uri',
+      'https://example.test/a*/update.json',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.notEqual(bad.status, 0);
+
+  const dollarUri = 'https://example.test/$&/update.json';
+  const literal = spawnSync(
+    process.execPath,
+    ['scripts/wordpress.ts', '--out', join(out, 'literal.zip'), '--update-uri', dollarUri],
+    { encoding: 'utf8' },
+  );
+  assert.equal(literal.status, 0, literal.stderr);
+  const literalPhp = readZipEntry(await readFile(join(out, 'literal.zip')), 'hunch/hunch.php');
+  assert.ok(literalPhp.includes(`Update URI:        ${dollarUri}`));
+  assert.ok(literalPhp.includes(`define( 'HUNCH_UPDATE_URI', '${dollarUri}' );`));
 });
