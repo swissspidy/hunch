@@ -72,10 +72,6 @@
       "rankMs": 1.5300445572963917
     }
   ],
-  "modelSwitch": {
-    "identical": 10000,
-    "total": 10000
-  },
   "catalogs": [
     {
       "label": "EmbeddingGemma q8 (256 dims)",

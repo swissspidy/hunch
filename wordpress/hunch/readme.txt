@@ -16,7 +16,7 @@ Hunch ranks your posts in the visitor's browser. Related posts are ranked by mea
 
 How it works:
 
-1. **Embedding happens in your browser, in wp-admin.** When you publish or update a post in the block editor, your browser turns it into a vector with EmbeddingGemma, an open embedding model. Your server runs no model and needs no Node.js. The post's text goes from your site to your browser and nowhere else. The vector (about 3 KB) is stored with the post.
+1. **Embedding happens in a background worker in your browser, in wp-admin.** When you publish or update a post in the block editor, a Web Worker in your browser turns it into a vector with EmbeddingGemma, an open embedding model, without freezing the editor. Your server runs no model and needs no Node.js. The post's text goes from your site to your browser and nowhere else. The vector (about 3 KB) is stored with the post.
 2. **Your site publishes the vectors as static files** in `wp-content/uploads/hunch/`: a small `manifest.json` and one shard per category. They are rewritten shortly after a post is published, updated or trashed.
 3. **On your pages**, the plugin renders normal lists of your own posts: the newest posts in the same category after each post, and the newest posts in the "For you" block. In the visitor's browser, Hunch's script (12 KB, gzipped) re-ranks them in idle time, slot for slot. Nothing moves on the page.
 
@@ -43,7 +43,7 @@ The plugin asks before every read or write. Related posts use no visitor data an
 == Installation ==
 
 1. Upload the plugin and activate it.
-2. Go to Settings → Hunch and click **Build index**. Keep the tab open: your browser downloads the model once (about 300 MB, or 200 MB with the experimental q4 weights; then cached) and embeds every published post. You can stop and continue later.
+2. Go to Settings → Hunch and click **Build index**. Keep the tab open: your browser downloads the model once (about 300 MB, or 195 MB with the experimental q4 weights; then cached) and embeds every published post. You can stop and continue later.
 3. From then on, publishing in the block editor embeds the post in your browser. Posts published another way (the classic editor, the REST API, an import) are embedded the next time you click **Build index**.
 
 The manifest should be served with a short cache lifetime and the shards with a long one. On Apache, the plugin writes an `.htaccess` file for this. On nginx:

@@ -83,9 +83,5 @@
         "recall10": 0.8728387533875445
       }
     }
-  ],
-  "modelSwitch": {
-    "identical": 1230,
-    "total": 1230
-  }
+  ]
 }

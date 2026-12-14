@@ -133,8 +133,8 @@ for (const list of document.querySelectorAll('hunch-related, hunch-for-you')) {
   });
 }
 
-// Search: the query is embedded on this device with the catalog's own model (Transformers.js,
-// loaded on the first search), then ranked by hunch.search().
+// Optional lab extra — on-device semantic search: the query is embedded with the catalog's own
+// model (Transformers.js, loaded lazily on the first search), then ranked by hunch.search().
 const TRANSFORMERS =
   'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
 const assets = new URL('.', document.currentScript.src);
@@ -146,7 +146,8 @@ if (searchForm) {
   const loadEmbedder = (hunch) => {
     embedder ??= (async () => {
       const { createQueryEmbedder } = await import(new URL('hunch-query.js', assets).href);
-      // q4 weights: a fifth of the download of q8, with the same results (ADR 0005).
+      // q4 weights (model_no_gather_q4): ~195 MB vs ~309 MB for q8 (~63%), with nearly the same
+      // results (ADR 0005).
       return createQueryEmbedder(hunch.manifest, {
         transformers: () => import(TRANSFORMERS),
         dtype: 'q4',

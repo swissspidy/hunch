@@ -49,9 +49,8 @@
           <a class="button" href="https://github.com/swissspidy/hunch#quick-start">Get started</a>
         </p>
         <p class="note">
-          Hunch is pre-release: the first version, 0.1.0, is on its way to npm and the WordPress
-          plugin directory. Until then, try the demo or build it from
-          <a href="https://github.com/swissspidy/hunch">the source</a>.
+          Install <code>@swissspidy/hunch</code> from npm, or download the WordPress plugin zip
+          below while it is not yet in the WordPress plugin directory.
         </p>
       </section>
 
@@ -71,8 +70,8 @@
             <h3>Publish</h3>
             <p>
               It writes a small <code>manifest.json</code> and one binary shard per section: static
-              files next to your site, about 260 KB gzipped per 1,000 items. Any host or CDN will
-              do.
+              files next to your site, about 260 KB gzipped per 1,000 items. Built for sites of
+              roughly 50 to 5,000 posts on any host or CDN.
             </p>
           </li>
           <li>
@@ -118,8 +117,10 @@
         <div>
           <h2 id="fast">Small, fast and still</h2>
           <p>
-            The ranking runs no model: cosine similarity over int8 vectors, a recency boost and
-            diversity, on a WebAssembly SIMD kernel with a JavaScript fallback.
+            Built for blogs, documentation and independent publications—roughly 50 to 5,000 posts,
+            where static section shards stay small over the wire and cache immutably. Ranking runs
+            no model: cosine similarity over int8 vectors, a recency boost and diversity, on a
+            WebAssembly SIMD kernel with a JavaScript fallback.
           </p>
         </div>
         <dl class="figures">
@@ -128,8 +129,11 @@
             <dd>the client, gzipped, with no dependencies</dd>
           </div>
           <div>
-            <dt>11 ms</dt>
-            <dd>to rank 100,000 items for <code>related()</code>, in Node</dd>
+            <dt>~260 KB</dt>
+            <dd>
+              gzipped per 1,000 posts, split into immutable section shards (1–4 ms to rank up to
+              5,000)
+            </dd>
           </div>
           <div>
             <dt>0</dt>
@@ -173,9 +177,9 @@ export default defineConfig({
           <article>
             <h3>WordPress</h3>
             <p>
-              No Node on the server and no CI: posts are embedded in the editor’s browser on
-              publish, and PHP writes the same files as the CLI. Related posts, a “For you” block
-              and the visitor’s controls.
+              No Node on the server and no CI: posts are embedded in a background worker in the
+              editor’s browser on publish, and PHP writes the same files as the CLI. Related posts,
+              a “For you” block and the visitor’s controls.
             </p>
             <p class="actions">
               <a class="button primary" href="wordpress/playground.html"

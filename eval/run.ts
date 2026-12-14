@@ -1,14 +1,12 @@
 /**
- * `npm run eval`: offline evaluation of Hunch's ranking (milestones 3 and 4).
+ * `npm run eval`: offline evaluation of Hunch's ranking (milestone 4).
  *
  *   node eval/run.ts --dataset synthetic
  *   node eval/run.ts --dataset mind --mind-dir <dir> [--impressions 2000] [--models hash,gemma]
  *
  * For each impression, the user's history becomes signals (one view per item read), and the
  * items shown are ranked by `Hunch.rank()` through the real client: shards, profile and
- * ranking function. Baselines: random order, and popularity (the catalog's prior). With two
- * models, the model-switch check records the signals through the client on the first model's
- * catalog and ranks with the second's, which must match a fresh profile on the second exactly.
+ * ranking function. Baselines: random order, and popularity (the catalog's prior).
  *
  * Ablation: `--dims 128,256 --quantization int8,float32` builds one catalog per combination
  * from a single embedding pass per model (the cache keeps full vectors; truncation and
@@ -192,7 +190,7 @@ for (const { model, dims: dimsForModel, quantizations: quantsForModel } of plan)
         `${dims}-${quantization}`,
       );
       const label = `${model.name} (${dims} dims${quantization === 'int8' ? '' : `, ${quantization}`})`;
-      // Two selections of one catalog would make the model-switch check compare it with itself.
+      // Two selections of one catalog would collide in eval/.work and perImpression.
       if (catalogs.some((c) => c.dir === dir)) throw new Error(`${label} is in --models twice`);
       const started = performance.now();
       const result = await build({
@@ -236,17 +234,6 @@ for (const { model, dims: dimsForModel, quantizations: quantsForModel } of plan)
     }
   }
   await provider.dispose?.();
-}
-
-let modelSwitch: { identical: number; total: number } | undefined;
-// From the first catalog to the first of another model (or weights variant).
-const from = catalogs[0];
-const to = catalogs.find((c) => c.model !== from?.model || c.dtype !== from.dtype);
-if (from && to) {
-  modelSwitch = await switchCheck(from.dir, to.dir);
-  console.error(
-    `model switch ${from.label} → ${to.label}: ${modelSwitch.identical} of ${modelSwitch.total} rankings identical to a fresh profile`,
-  );
 }
 
 // A paired comparison needs at least two impressions.
@@ -296,7 +283,6 @@ await writeFile(
       impressions: dataset.impressions.length,
       items: dataset.items.length,
       rows,
-      modelSwitch,
       // Only ablation runs add these, so the committed results of plain runs stay as they were.
       ...(dimsList || quantizations.length > 1 || values.models?.includes('@')
         ? {
@@ -346,36 +332,6 @@ async function evaluateHunch(
     ndcg10: all.map((m) => m.ndcg10),
     rankMs: ms / dataset.impressions.length,
   };
-}
-
-/** Signals recorded on one model's catalog, ranked on another's, against a fresh profile there. */
-async function switchCheck(
-  fromDir: string,
-  toDir: string,
-): Promise<{ identical: number; total: number }> {
-  const switched = new MemoryStore();
-  const fresh = new MemoryStore();
-  let now = 0;
-  const a = await load(fromDir, switched, () => now);
-  const b = await load(toDir, switched, () => now);
-  const bFresh = await load(toDir, fresh, () => now);
-  let identical = 0;
-  for (const imp of dataset.impressions) {
-    now = imp.at;
-    await switched.destroy();
-    await fresh.destroy();
-    for (const id of imp.history) {
-      await a.record('view', id);
-      await fresh.add({ itemId: id, kind: 'view', weight: 1, at: imp.at });
-    }
-    const options = { prior: 'catalog', diversity: 0 } as const;
-    const [x, y] = await Promise.all([
-      b.rank(imp.candidates, options),
-      bFresh.rank(imp.candidates, options),
-    ]);
-    if (x.join() === y.join()) identical++;
-  }
-  return { identical, total: dataset.impressions.length };
 }
 
 /**
