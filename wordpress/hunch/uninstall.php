@@ -10,6 +10,17 @@
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 /**
+ * The names in a directory, without `.` and `..` (none when it doesn't exist).
+ *
+ * @param string $dir The directory.
+ * @return string[]
+ */
+function hunch_uninstall_entries( $dir ) {
+	$names = is_dir( $dir ) ? scandir( $dir ) : false;
+	return is_array( $names ) ? array_values( array_diff( $names, array( '.', '..' ) ) ) : array();
+}
+
+/**
  * Removes Hunch's data from the current site.
  */
 function hunch_uninstall_site() {
@@ -27,14 +38,21 @@ function hunch_uninstall_site() {
 		return;
 	}
 	// The site's catalog, and with Polylang one per language in a directory of its own (the
-	// root's `shards/` too: a language named `shards` keeps its manifest there).
-	$catalogs = array_merge( array( $dir ), array_filter( (array) glob( $dir . '/*', GLOB_ONLYDIR ), 'is_string' ) );
+	// root's `shards/` too: a language named `shards` keeps its manifest there). Listed with
+	// scandir(), not glob(): the uploads path may hold glob characters, such as `[1]`.
+	$catalogs = array( $dir );
+	foreach ( hunch_uninstall_entries( $dir ) as $name ) {
+		if ( is_dir( $dir . '/' . $name ) ) {
+			$catalogs[] = $dir . '/' . $name;
+		}
+	}
 	foreach ( $catalogs as $catalog ) {
-		$files = array_merge(
-			(array) glob( $catalog . '/shards/*.hunch' ),
-			(array) glob( $catalog . '/shards/*.tmp' ),
-			array( $catalog . '/manifest.json', $catalog . '/manifest.json.tmp' )
-		);
+		$files = array( $catalog . '/manifest.json', $catalog . '/manifest.json.tmp' );
+		foreach ( hunch_uninstall_entries( $catalog . '/shards' ) as $name ) {
+			if ( '.hunch' === substr( $name, -6 ) || '.tmp' === substr( $name, -4 ) ) {
+				$files[] = $catalog . '/shards/' . $name;
+			}
+		}
 		foreach ( $files as $file ) {
 			if ( is_string( $file ) && is_file( $file ) ) {
 				wp_delete_file( $file );

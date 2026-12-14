@@ -683,9 +683,9 @@ final class Hunch_Catalog {
 		if ( $languages ) {
 			$empty[] = $root;
 		}
-		foreach ( (array) glob( $root . '/*', GLOB_ONLYDIR ) as $dir ) {
-			if ( is_string( $dir ) && ! isset( $groups[ basename( $dir ) ] ) ) {
-				$empty[] = $dir;
+		foreach ( self::entries( $root ) as $name ) {
+			if ( is_dir( $root . '/' . $name ) && ! isset( $groups[ $name ] ) ) {
+				$empty[] = $root . '/' . $name;
 			}
 		}
 		foreach ( $empty as $dir ) {
@@ -714,11 +714,23 @@ final class Hunch_Catalog {
 			wp_schedule_single_event( time() + HOUR_IN_SECONDS, self::HOOK );
 			return;
 		}
-		foreach ( (array) glob( $dir . '/shards/*.hunch' ) as $file ) {
-			if ( is_string( $file ) ) {
-				wp_delete_file( $file );
+		foreach ( self::entries( $dir . '/shards' ) as $name ) {
+			if ( '.hunch' === substr( $name, -6 ) ) {
+				wp_delete_file( $dir . '/shards/' . $name );
 			}
 		}
+	}
+
+	/**
+	 * The names in a directory, without `.` and `..` (none when it doesn't exist). Not glob():
+	 * the uploads path may hold glob characters, such as `[1]`, and match another directory.
+	 *
+	 * @param string $dir The directory.
+	 * @return string[]
+	 */
+	private static function entries( $dir ) {
+		$names = is_dir( $dir ) ? scandir( $dir ) : false;
+		return is_array( $names ) ? array_values( array_diff( $names, array( '.', '..' ) ) ) : array();
 	}
 
 	/**
