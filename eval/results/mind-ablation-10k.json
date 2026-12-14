@@ -264,10 +264,6 @@
       "rankMs": 1.6438445738994691
     }
   ],
-  "modelSwitch": {
-    "identical": 10000,
-    "total": 10000
-  },
   "catalogs": [
     {
       "label": "hash (lexical) (256 dims)",

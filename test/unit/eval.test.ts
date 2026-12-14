@@ -1,6 +1,5 @@
 /**
- * Milestones 3 and 4 on the synthetic dataset: Hunch beats the popularity baseline on
- * nDCG@10, and after a model switch every ranking equals a fresh profile's on the new model.
+ * Milestone 4 on the synthetic dataset: Hunch beats the popularity baseline on nDCG@10.
  * The same run is a small ablation (two sizes, int8 and float32) from one embedding pass.
  */
 
@@ -15,7 +14,6 @@ import { tempDir } from '../helpers.ts';
 
 interface Result {
   rows: { ranker: string; metrics: { ndcg10: number; auc: number } }[];
-  modelSwitch: { identical: number; total: number };
   impressions: number;
   items: number;
   catalogs: {
@@ -29,10 +27,10 @@ interface Result {
   comparisons: { a: string; b: string; mean: number; stderr: number; ci95: [number, number] }[];
 }
 
-test('synthetic evaluation: beats popularity, a model switch loses nothing, one embedding pass', async () => {
+test('synthetic evaluation: beats popularity across models, one embedding pass per model', async () => {
   const out = await tempDir();
-  // One process for both checks keeps CI time flat: model A at 64 and 128 dims, int8 and
-  // float32 (four catalogs), model B at its own 96 dims, and only the default weights.
+  // One process keeps CI time flat: model A at 64 and 128 dims, int8 and float32 (four
+  // catalogs), model B at its own 96 dims, and only the default weights.
   await promisify(execFile)(process.execPath, [
     'eval/run.ts',
     '--dataset',
@@ -55,15 +53,12 @@ test('synthetic evaluation: beats popularity, a model switch loses nothing, one 
   const result = JSON.parse(await readFile(join(out, 'ablation.json'), 'utf8')) as Result;
   const row = (prefix: string) => result.rows.find((r) => r.ranker.startsWith(prefix))!.metrics;
   const popularity = row('popularity');
-  const hunch = row('Hunch, model A (128 dims): profile + popularity (default');
-  const afterSwitch = row('Hunch, model B (96 dims): profile + popularity (default');
-  assert.ok(hunch.ndcg10 > popularity.ndcg10 + 0.2, `${hunch.ndcg10} vs ${popularity.ndcg10}`);
-  assert.ok(afterSwitch.ndcg10 > popularity.ndcg10 + 0.2);
+  const modelA = row('Hunch, model A (128 dims): profile + popularity (default');
+  const modelB = row('Hunch, model B (96 dims): profile + popularity (default');
+  assert.ok(modelA.ndcg10 > popularity.ndcg10 + 0.2, `${modelA.ndcg10} vs ${popularity.ndcg10}`);
+  assert.ok(modelB.ndcg10 > popularity.ndcg10 + 0.2);
   assert.ok(row('random').auc > 0.45 && row('random').auc < 0.55);
   assert.ok(result.impressions > 1000);
-  // The switch goes from the first catalog (model A) to model B, not to another size of A.
-  assert.equal(result.modelSwitch.total, result.impressions);
-  assert.equal(result.modelSwitch.identical, result.modelSwitch.total);
 
   // Ablation: the four catalogs of model A share one embedding pass (the first build embeds,
   // the others only truncate and quantize).

@@ -1,9 +1,11 @@
 /**
  * Embeds posts in the editor's browser with the catalog's pinned model (EmbeddingGemma through
- * Transformers.js, q8 weights), as the Node build does, and stores the vectors on the site
- * (ADR 0007). The post's text comes from the site and goes nowhere else; the model's weights
- * come from the Hugging Face Hub (or wherever Transformers.js is configured to load them) and
- * stay in the browser's cache.
+ * Transformers.js), as the Node build does, and stores the vectors on the site (ADR 0007).
+ * Inference runs in a dedicated Web Worker (assets/embed-worker.js) so wp-admin stays
+ * responsive; if a worker cannot start (for example, cross-origin plugin assets or CSP), it
+ * falls back to the main thread. The post's text comes from the site and goes nowhere else;
+ * the model's weights come from the Hugging Face Hub (or wherever Transformers.js is
+ * configured to load them) and stay in the browser's cache.
  *
  * window.hunchEmbed.embedPost(id) → { stored, skipped }
  * window.hunchEmbed.embed(input) → Float32Array (the model's full output)
@@ -11,12 +13,91 @@
 (function () {
   'use strict';
   const config = window.hunchEmbedConfig;
-  let loaded;
+  const scriptBase = (document.currentScript && document.currentScript.src) || window.location.href;
+  let mainLoaded;
+  let workerPromise;
+  let workerUnavailable = false;
+  let nextId = 1;
+  const pending = new Map();
 
-  function load() {
-    loaded ??= (async () => {
-      const mod = await import(config.transformersUrl);
-      const { id, revision, dtype, file } = config.model;
+  function resolvedConfig() {
+    return {
+      model: config.model,
+      transformersUrl: new URL(config.transformersUrl, scriptBase).href,
+    };
+  }
+
+  function rejectAll(error) {
+    for (const { reject } of pending.values()) reject(error);
+    pending.clear();
+  }
+
+  function startWorker() {
+    if (workerUnavailable || !config.workerUrl || typeof Worker !== 'function') {
+      return Promise.resolve(null);
+    }
+    workerPromise ??= new Promise((resolve) => {
+      let worker;
+      try {
+        worker = new Worker(config.workerUrl, { type: 'module' });
+      } catch {
+        workerUnavailable = true;
+        workerPromise = undefined;
+        resolve(null);
+        return;
+      }
+      let ready = false;
+      worker.addEventListener('message', (event) => {
+        const msg = event.data;
+        if (!ready && msg && msg.type === 'ready') {
+          ready = true;
+          resolve(worker);
+          return;
+        }
+        const entry = msg && pending.get(msg.id);
+        if (!entry) return;
+        pending.delete(msg.id);
+        if (msg.error) entry.reject(new Error(msg.error));
+        else entry.resolve(msg);
+      });
+      const fail = (event) => {
+        if (!ready) {
+          // Worker could not start (cross-origin, CSP, or missing): fall back to the main thread.
+          worker.terminate();
+          workerUnavailable = true;
+          workerPromise = undefined;
+          resolve(null);
+          return;
+        }
+        const message = (event && event.message) || 'Hunch: embedding worker crashed';
+        worker.terminate();
+        workerPromise = undefined;
+        rejectAll(new Error(message));
+      };
+      worker.addEventListener('error', fail);
+      worker.addEventListener('messageerror', fail);
+    });
+    return workerPromise;
+  }
+
+  function callWorker(worker, message) {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      try {
+        worker.postMessage({ id, config: resolvedConfig(), ...message });
+      } catch (error) {
+        pending.delete(id);
+        reject(error);
+      }
+    });
+  }
+
+  function loadMain() {
+    mainLoaded ??= (async () => {
+      const { transformersUrl, model: cfg } = resolvedConfig();
+      const mod = await import(transformersUrl);
+      const { id, revision, dtype, file } = cfg;
       const [tokenizer, model] = await Promise.all([
         mod.AutoTokenizer.from_pretrained(id, { revision }),
         mod.AutoModel.from_pretrained(id, {
@@ -28,15 +109,29 @@
       return { tokenizer, model };
     })();
     // A failed load (offline, say) is tried again next time.
-    loaded.catch(() => {
-      loaded = undefined;
+    mainLoaded.catch(() => {
+      mainLoaded = undefined;
     });
-    return loaded;
+    return mainLoaded;
+  }
+
+  async function load() {
+    const worker = await startWorker();
+    if (worker) {
+      await callWorker(worker, { type: 'load' });
+      return { worker: true };
+    }
+    return loadMain();
   }
 
   /** The model's sentence embedding of an already-prompted input, at its full size. */
   async function embed(input) {
-    const { tokenizer, model } = await load();
+    const worker = await startWorker();
+    if (worker) {
+      const { vector } = await callWorker(worker, { type: 'embed', input });
+      return vector instanceof Float32Array ? vector : new Float32Array(vector);
+    }
+    const { tokenizer, model } = await loadMain();
     const result = await model(
       tokenizer([input], { padding: true, truncation: true, max_length: 2048 }),
     );

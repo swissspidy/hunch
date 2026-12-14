@@ -54,11 +54,6 @@ node eval/run.ts --dataset mind --mind-dir eval/.data/mind --impressions 10000 \
 - **Hunch variants.** The profile alone (prior and recency weights 0), the default weights
   (the profile blended with popularity by confidence), and the default weights with diversity
   0.2, as `recommend()` uses by default.
-- **Model switch.** With two models, the history is recorded through the client on the first
-  model's catalog, and the same store is then ranked on the second model's catalog. Every
-  ranking must equal one from a fresh profile on the second model. That shows the device keeps
-  no model-dependent state (milestone 3). Quality on the new model is that model's own, shown
-  in its rows.
 
 ## Datasets
 

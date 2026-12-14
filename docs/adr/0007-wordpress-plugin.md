@@ -27,7 +27,13 @@ script-tag bundle, which `npm run wordpress:build` copies in before zipping the 
 wp-admin loads Transformers.js and EmbeddingGemma with the same model id, pinned revision,
 `q8` weights and document prompt as the CLI's
 [`transformers.ts`](../../src/node/providers/transformers.ts). The manifest's `space` is the one
-the CLI would write, and a catalog built by either can replace the other.
+the CLI would write, and a catalog built by either can replace the other. Embedding runs in a
+dedicated module Web Worker (`assets/embed-worker.js`) so downloading weights and running ONNX
+inference never block the block editor or Settings → Hunch; if a worker cannot start (for example,
+cross-origin plugin assets or a strict `worker-src` CSP), `assets/embed.js` falls back to the main
+thread. Sites that enforce a Content Security Policy only on PHP responses should apply the same
+policy to static plugin assets such as `assets/embed-worker.js` (or disallow workers with
+`worker-src 'none'` to use the main-thread fallback under the page's policy).
 
 - **On publish:** in the block editor, after a published post is saved, a small script asks the
   site for the post's model input, embeds it and stores the vector. A snackbar says when it's done
@@ -150,7 +156,10 @@ REST route has a permission callback: `edit_post` for a post's input and vector 
 post must be of an indexed type), `manage_options` for the pending list, the status and
 regeneration. The REST API's cookie authentication requires the `wp_rest` nonce, which
 `wp.apiFetch` sends. The settings form uses the Settings API's nonce. Settings are sanitized
-to their allowed values, and all output is escaped. PHP makes no external requests.
+to their allowed values, and all output is escaped. On the front end, PHP makes no external
+requests; in wp-admin, `Hunch_Updater` hooks `update_plugins_{host}` for the plugin's `Update URI`
+(`update.json` on GitHub Pages, skipped on git checkouts) so installed nightly builds update
+through WordPress's native Plugins screen, accepting only HTTPS package URLs on the same host.
 
 ### 5. Correctness across the two languages
 

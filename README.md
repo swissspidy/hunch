@@ -3,9 +3,7 @@
 First-party, on-device personalization for websites. Hunch ranks your catalog in the
 visitor's browser: related items, "for you" modules and "since your last visit" digests. Your
 build step publishes a vector for each item, and the browser ranks them with plain arithmetic:
-the ranking runs no model. Two optional extras do run one on the device: free-text search
-embeds the query with the catalog's own model, and the digest summary uses the browser's
-built-in Summarizer. There is no server-side profile, and nothing about the visitor
+the ranking runs no model. There is no server-side profile, and nothing about the visitor
 leaves the device.
 
 **Website:** [swissspidy.github.io/hunch](https://swissspidy.github.io/hunch/), with the
@@ -24,17 +22,26 @@ the signals and the ranking function are specified in
 1. **At build time**, `hunch build` reads your catalog (RSS/Atom, JSON, a sitemap, or your own
    loader) and embeds every item with a pinned open model. The default is
    [EmbeddingGemma](https://ai.google.dev/gemma/docs/embeddinggemma) through Transformers.js. It
-   writes `manifest.json` and one small binary shard per section: 256-dimensional int8 vectors,
-   about 260 KB gzipped per 1,000 items.
+   writes `manifest.json` and content-hashed binary shards split by section: 256-dimensional
+   int8 vectors, about 260 KB gzipped per 1,000 items (about 130 KB at 128 dimensions).
 2. **In the browser**, the client (9.3 KB gzipped, no dependencies) fetches the manifest and
-   the shards it needs. It ranks by cosine similarity, a small recency boost and diversity (MMR),
-   with a small WebAssembly SIMD kernel (a JavaScript one where WebAssembly can't run, such as
-   under a Content Security Policy without `'wasm-unsafe-eval'`). 100,000 items rank in about
-   12 ms in Node ([ADR 0010](docs/adr/0010-columnar-catalog-simd.md)).
-   For "for you", similarity is to a profile derived from the visitor's signals (what they read,
-   followed or hid), which stay in the site's own IndexedDB.
+   only the shards it needs, which cache immutably; returning readers download only shards that
+   changed ([ADR 0012](docs/adr/0012-stable-shards.md)). It ranks by cosine similarity, a small
+   recency boost and diversity (MMR), with a small WebAssembly SIMD kernel (and a JavaScript
+   fallback where WebAssembly can't run, such as under a Content Security Policy without
+   `'wasm-unsafe-eval'`). For "for you", similarity is to a profile derived from the visitor's
+   signals (what they read, followed or hid), which stay in the site's own IndexedDB.
 3. **On the page**, the server renders a normal, non-personalized list. `<hunch-related>` and
    `<hunch-for-you>` swap its entries in idle time, slot for slot, with no layout shift.
+
+**Where it fits:** Hunch's sweet spot is roughly **50 to 5,000 items**—blogs, documentation
+sites and independent publications. At 500 to 5,000 items, the catalog is about 130 KB to
+1.3 MB gzipped across section shards (same-section related posts with a section hint fetch only
+that section's shards), and ranking takes 1 to 4 ms. Beyond ~10,000 items, network transfer
+dominates—100,000 items is about 26.5 MB gzipped even though the SIMD kernel ranks it in milliseconds
+([ADR 0010](docs/adr/0010-columnar-catalog-simd.md),
+[ADR 0011](docs/adr/0011-shard-columns.md)). At that scale, server-side retrieval makes more
+sense than shipping the whole catalog to the browser.
 
 ## Quick start
 
@@ -134,6 +141,10 @@ await hunch.forget(); // deletes everything; forget(itemId) one item's signals
 The [API reference](https://swissspidy.github.io/hunch/api/) documents every entry point:
 the client, `/elements`, `/digest`, `/query`, `/format`, `/build` and `/astro`.
 
+Every result has `why`: `similarity`, `relevance`, `recency`, `prior`, `redundancy`,
+`confidence`, `similarityShare` (how much of the score the profile accounts for: low means an
+editors' pick) and `because` (the visitor's items it leans on).
+
 ### "Since your last visit"
 
 `<hunch-digest>` shows what was published since the visitor's previous visit (with consent),
@@ -152,28 +163,6 @@ it also writes a one-line summary. Elsewhere the placeholder stays:
 In code: `await hunch.sinceLastVisit({ n: 5 })`, and `summarize(items)` from
 `@swissspidy/hunch/digest`. A visit ends after 30 minutes without activity
 ([ADR 0004](docs/adr/0004-since-your-last-visit.md)).
-
-### Search
-
-`@swissspidy/hunch/query` embeds a query on the device with the catalog's own pinned model
-(Transformers.js, loaded on the first search), and `hunch.search()` ranks the catalog against
-it. The query text is never sent ([ADR 0005](docs/adr/0005-query-embedding.md)):
-
-```js
-import { createQueryEmbedder } from '@swissspidy/hunch/query';
-
-const embedder = await createQueryEmbedder(hunch.manifest, {
-  transformers: () => import('@huggingface/transformers'),
-  dtype: 'q4', // the same model in smaller weights: ~200 MB, once, then cached
-});
-const results = await hunch.search(await embedder.embed('night trains'), { n: 5 });
-```
-
-`personalize: 0.3` blends in the visitor's profile; hidden items never appear.
-
-Every result has `why`: `similarity`, `relevance`, `recency`, `prior`, `redundancy`,
-`confidence`, `similarityShare` (how much of the score the profile accounts for: low means an
-editors' pick) and `because` (the visitor's items it leans on).
 
 ### Measuring clicks
 
@@ -202,18 +191,19 @@ is shown and clicked. Count those impressions from the slots
 ## WordPress
 
 The [WordPress plugin](wordpress/hunch/readme.txt) needs no Node on the server and no CI.
-Posts are embedded with the same pinned EmbeddingGemma in the editor's browser, in wp-admin, on
-publish and with a "Build index" button. PHP writes the same manifest and shards as the CLI, in
-`wp-content/uploads/hunch/`. It adds related posts after each post, a "For you" block and a
-block with the visitor's controls, with the consent setting of your choice
-([ADR 0007](docs/adr/0007-wordpress-plugin.md)). `npm run wordpress:build` bundles the client
-into the plugin and writes `wordpress/hunch.zip`.
+Posts are embedded with the same pinned EmbeddingGemma in a Web Worker in the editor's browser,
+in wp-admin, on publish and with a "Build index" button, so the editor stays responsive. PHP
+writes the same manifest and shards as the CLI, in `wp-content/uploads/hunch/`. It adds related
+posts after each post, a "For you" block and a block with the visitor's controls, with the
+consent setting of your choice ([ADR 0007](docs/adr/0007-wordpress-plugin.md)).
+`npm run wordpress:build` bundles the client into the plugin and writes `wordpress/hunch.zip`.
 
 **Try it:** [in WordPress Playground](https://swissspidy.github.io/hunch/wordpress/playground.html),
 a demo site in your browser with the demo's articles already embedded, or
-[download the latest build](https://swissspidy.github.io/hunch/wordpress/hunch.zip) and upload it
-under Plugins → Add New. On your own site, **Build index** under Settings → Hunch embeds the posts
-you already have.
+[download the latest nightly build](https://swissspidy.github.io/hunch/wordpress/hunch.zip) and
+upload it under Plugins → Add New (it hooks into WordPress's `Update URI` updater, so installed
+sites can update from the Plugins screen). On your own site, **Build index** under Settings →
+Hunch embeds the posts you already have.
 
 ## The demo
 
@@ -235,8 +225,8 @@ each item's similarity. On the home page, turn on personalization under "Your da
 articles, and "For you" follows. "More like this" and "Not interested" on an article are
 explicit signals, and pause, export and forget are on the home page. To try "since your last
 visit", follow the home page's link to visit as if it were 15 September 2026, then come back
-today. The search box embeds your query in the browser with EmbeddingGemma (a one-time
-download of about 200 MB) and ranks the articles against it. The browser tests check
+today. At the bottom of the home page, an optional lab experiment lets you try on-device semantic
+search (a one-time download of about 195 MB from Hugging Face). The browser tests check
 that the pages fetch only `manifest.json` and the shards, that nothing is stored without
 consent, and that the layout shift is 0 on desktop and phone viewports.
 
@@ -330,6 +320,29 @@ embeds only pages that are new or changed since the cached ones. In CI, restore 
 `astro dev` builds no vectors. It serves those of the last `astro build` from `dist/hunch/`,
 and before the first build the lists keep their server-rendered fallback.
 
+## Optional lab extra: on-device semantic search
+
+Hunch's recommendations run no model in the browser. As an optional experiment,
+`@swissspidy/hunch/query` can embed a free-text query locally with the catalog's own pinned model
+(Transformers.js, loaded lazily on the first search) and pass the vector to `hunch.search()`, so
+the query text never leaves the device ([ADR 0005](docs/adr/0005-query-embedding.md)):
+
+```js
+import { createQueryEmbedder } from '@swissspidy/hunch/query';
+
+const embedder = await createQueryEmbedder(hunch.manifest, {
+  transformers: () => import('@huggingface/transformers'),
+  dtype: 'q4', // model_no_gather_q4: ~195 MB once (vs ~309 MB for q8), then cached
+});
+const results = await hunch.search(await embedder.embed('night trains'), { n: 5 });
+```
+
+`personalize: 0.3` blends in the visitor's profile; hidden items never appear.
+
+**Trade-off:** the first search downloads ~195 MB of weights from Hugging Face (unless
+self-hosted). Treat this as an optional lab extra, not a default site search box—for most sites,
+regular keyword or server-side search is a better fit.
+
 ## Privacy
 
 - Related items use no visitor data and store nothing on the device.
@@ -349,11 +362,11 @@ and before the first build the lists keep their server-rendered fallback.
    related items on a demo site with no model in the browser.
 2. ✅ Signals, decay, profile derivation, "for you" ranking, `explain()`, user controls. CLS 0
    on the demo.
-3. ✅ Model switch: profiles recompute from signals with no migration, and the evaluation shows
-   no quality loss ([docs/evaluation.md](docs/evaluation.md)).
+3. ✅ Model switch: the browser stores only signals (item ids, never vectors), so changing the
+   embedding model needs no client-side migration.
 4. ✅ Offline evaluation: on MIND, nDCG@10 0.390 vs 0.308 for popularity.
-5. ✅ Optional: a "since your last visit" digest with the built-in Summarizer, and free-text
-   search with the catalog's model in the browser.
+5. ✅ Optional extras: a "since your last visit" digest with the built-in Summarizer, and an
+   experimental on-device semantic search module (`@swissspidy/hunch/query`).
 
 ## Stability
 

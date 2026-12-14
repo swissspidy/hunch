@@ -97,6 +97,7 @@ final class Hunch_Admin {
 					 * @param string $url The module's URL.
 					 */
 					'transformersUrl' => apply_filters( 'hunch_transformers_url', Hunch_Settings::get( 'transformers_url' ) ),
+					'workerUrl'       => add_query_arg( 'ver', HUNCH_VERSION, plugins_url( 'assets/embed-worker.js', HUNCH_FILE ) ),
 				)
 			) . ';',
 			'before'
@@ -132,7 +133,7 @@ final class Hunch_Admin {
 			<h1><?php esc_html_e( 'Hunch', 'hunch' ); ?></h1>
 
 			<h2><?php esc_html_e( 'Index', 'hunch' ); ?></h2>
-			<p><?php esc_html_e( 'Each post is embedded with EmbeddingGemma in your browser, on this screen or when you publish in the block editor. Only the resulting vector is stored on the site; the post\'s text is not sent anywhere else. The first time, the browser downloads the model (about 300 MB with q8 weights, 200 MB with q4) and keeps it in its cache.', 'hunch' ); ?></p>
+			<p><?php esc_html_e( 'Each post is embedded with EmbeddingGemma in a background worker in your browser, on this screen or when you publish in the block editor. Only the resulting vector is stored on the site; the post\'s text is not sent anywhere else. The first time, the browser downloads the model (about 300 MB with q8 weights, 195 MB with q4) and keeps it in its cache.', 'hunch' ); ?></p>
 			<div id="hunch-index" data-total="<?php echo esc_attr( (string) $status['total'] ); ?>">
 				<p>
 					<?php
@@ -225,7 +226,7 @@ final class Hunch_Admin {
 						__( 'Model weights', 'hunch' ),
 						array(
 							'q8' => __( 'q8 (default, about 300 MB)', 'hunch' ),
-							'q4' => __( 'q4 (experimental, about 200 MB)', 'hunch' ),
+							'q4' => __( 'q4 (experimental, about 195 MB)', 'hunch' ),
 						),
 						$s,
 						__( 'The model the browser downloads to embed posts. Changing it makes every vector stale: click Build index right after saving. Until it finishes, the lists show your newest posts.', 'hunch' )

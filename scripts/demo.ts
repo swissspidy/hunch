@@ -113,17 +113,8 @@ ${list.map((item) => `    <li><a href="${esc(item.url)}">${esc(item.title)}</a> 
     .slice(0, SLOTS)
     .map((item) => slot(item, '      ', true))
     .join('\n');
-  return `<header><h1>Field Notes</h1><p class="lede">A demo publication for <a href="https://github.com/swissspidy/hunch">Hunch</a>. Recommendations are ranked in your browser from precomputed vectors, with no model. Search embeds your query with a model in your browser. There is no server-side profile and no tracking.</p></header>
+  return `<header><h1>Field Notes</h1><p class="lede">A demo publication for <a href="https://github.com/swissspidy/hunch">Hunch</a>. Recommendations are ranked in your browser from precomputed vectors, with no model. There is no server-side profile and no tracking.</p></header>
 <main>
-  <section aria-labelledby="search-heading">
-    <h2 id="search-heading">Search</h2>
-    <form id="search" class="search" role="search">
-      <input type="search" name="q" aria-label="Search the articles" placeholder="e.g. trains through the mountains" required disabled>
-      <button type="submit" disabled>Search on this device</button>
-    </form>
-    <p class="status"><output id="search-status">Your query never leaves this browser. The first search downloads EmbeddingGemma (about 200 MB, once) from Hugging Face.</output></p>
-    <ol id="results" class="cards"></ol>
-  </section>
   <section aria-labelledby="digest-heading">
     <h2 id="digest-heading">Since your last visit</h2>
     <hunch-digest manifest="${base}hunch/manifest.json" context="Headlines of a publication about food, science, technology and travel, published since the reader's last visit.">
@@ -159,6 +150,16 @@ ${editorial}
     <p class="time-travel">Try "since your last visit" (with personalization on): <a id="travel" href="?as-of=2026-09-15">visit as if it were 15 September 2026</a>, then <a href="./">come back today</a>. The first link forgets this browser's visits, so September is the last visit.</p>
   </section>
 ${sections}
+  <section class="lab" aria-labelledby="search-heading">
+    <h2 id="search-heading">Optional lab extra: on-device semantic search</h2>
+    <p class="lede">Hunch’s recommendations run no model in the browser. This optional experiment goes further: it embeds a query locally with EmbeddingGemma and ranks the catalog with <code>hunch.search()</code>. For most sites, regular keyword search is a better fit than a ~195 MB model download.</p>
+    <form id="search" class="search" role="search">
+      <input type="search" name="q" aria-label="Search the articles" placeholder="e.g. trains through the mountains" required disabled>
+      <button type="submit" disabled>Search on this device</button>
+    </form>
+    <p class="status"><output id="search-status">Your query never leaves this browser. The first search downloads EmbeddingGemma q4 (about 195 MB, once) from Hugging Face.</output></p>
+    <ol id="results" class="cards"></ol>
+  </section>
 </main>`;
 }
 

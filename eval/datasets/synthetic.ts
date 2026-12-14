@@ -4,7 +4,7 @@
  *
  * Two "embedding models" see the latent space through different random projections, with
  * noise and different sizes. Neither is the truth, and their vectors are incomparable, like
- * two real models. That makes them a controlled test of a model switch.
+ * two real models. That lets the evaluation compare two models on the same impressions.
  */
 
 import type { EmbeddingProvider } from '../../src/node/providers/types.ts';

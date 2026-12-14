@@ -1,6 +1,7 @@
 # Evaluation
 
-How well does Hunch rank what people actually click, and does a model switch cost anything?
+How well does Hunch rank what people actually click, and how do vector size, quantization and
+model weights affect it?
 [`eval/`](../eval/README.md) replays click logs through the real client: the build writes
 shards, each user's history becomes signals, and `Hunch.rank()` orders each impression's shown
 items. The protocol and datasets are described in the [eval README](../eval/README.md). The raw
@@ -11,7 +12,7 @@ numbers are in [`eval/results/`](../eval/results).
 3,000 items in 16 latent topics, 1,230 impressions of 20 items each. Two embedding "models" are
 different noisy random projections of the latent space (128 and 96 dimensions).
 `test/unit/eval.test.ts` runs this in CI and fails if Hunch's nDCG@10 drops to within 0.2 of
-popularity's, or if any ranking differs after a model switch.
+popularity's.
 
 | Ranker                                  | AUC       | MRR       | nDCG@5    | nDCG@10   | Recall@10 |
 | --------------------------------------- | --------- | --------- | --------- | --------- | --------- |
@@ -23,12 +24,6 @@ popularity's, or if any ranking differs after a model switch.
 | Hunch, model B: profile only            | 0.826     | 0.476     | 0.629     | 0.690     | 0.866     |
 | **Hunch, model B: default weights**     | **0.829** | **0.478** | **0.630** | **0.692** | **0.870** |
 | Hunch, model B: default + diversity 0.2 | 0.824     | 0.473     | 0.620     | 0.688     | 0.873     |
-
-**Model switch:** signals recorded on model A's catalog and then ranked on model B's gave the same
-ranking as a fresh profile on model B in **1,230 of 1,230** impressions. The device stores only
-signals (item id, kind, weight and time), never vectors or a profile, so there is nothing to
-migrate. After a switch, quality is the new model's own (B is
-the noisier model here), not a degraded version of it.
 
 ## MIND small
 
@@ -58,10 +53,6 @@ about them. Raw numbers:
   100 or more signals, confidence is close to 1, so the profile dominates.
 - **Diversity costs almost nothing.** A diversity of 0.2 loses 0.002 nDCG@10, the price of
   varied lists in `recommend()`.
-- **Model switch:** histories recorded through the client on the `hash` catalog and then ranked on
-  EmbeddingGemma's matched a fresh EmbeddingGemma profile in **2,000 of 2,000** impressions. So a
-  site that upgrades from a weak model to a strong one gets the strong model's quality on the
-  visitor's next page, with no migration.
 - **Cost:** embedding the 13,965 articles took 24 minutes on this machine's CPU (q8 weights, no
   GPU), once. Rebuilds embed only new or changed items.
 
@@ -154,8 +145,6 @@ bootstrap 95% interval (2,000 resamples of impressions).
   browser file costs nothing either. Its embedding needed `--batch-size 2`: with 16 long
   inputs per pass, its unquantized token embeddings took the process past 14 GB. Results:
   [`mind-q4-browser-10k.json`](../eval/results/mind-q4-browser-10k.json).
-- **Model switch:** histories recorded on the `hash` catalog and ranked on EmbeddingGemma's
-  matched a fresh profile in **10,000 of 10,000** impressions.
 
 Same caveats as above: one day of one publication, and fixed weights. The intervals cover
 sampling of impressions, not of days or sites.
