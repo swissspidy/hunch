@@ -72,7 +72,8 @@ policy to static plugin assets such as `assets/embed-worker.js` (or disallow wor
 - **The post's text never leaves the site.** It goes from the site to the editor's own browser
   over the REST API. The model's weights come from the Hugging Face Hub and Transformers.js from
   jsDelivr. Neither request carries post text. Both URLs can be self-hosted (a setting and a
-  filter for Transformers.js).
+  filter for Transformers.js; the settings field for its URL was dropped after 0.1.0: the
+  filter is enough for the few sites that self-host it).
 
 ### 2. PHP writes the files, byte for byte as the CLI does
 
@@ -148,6 +149,19 @@ manifest names. These classes don't need WordPress.
   the switch sets. Otherwise a site that activated the API without a consent manager would
   personalize everyone, and the switch couldn't turn it off. The settings screen says which
   case applies.
+- **Polylang: one catalog per language** (amended after 0.1.0). Ranking takes candidates from
+  the whole catalog, so in one shared catalog a post's related list would favour its own
+  translation (the same meaning in another language, the closest vector there is) and mix
+  languages. With Polylang active, the site writes one catalog per language into
+  `uploads/hunch/<language>/`, from the same stored vectors (the model is multilingual; nothing
+  is embedded again). Posts of types Polylang doesn't translate are in every language's catalog.
+  Related posts use the post's language's catalog and fallback query (`lang`), "for you" and
+  the page's view the page's language. Visitors' signals stay in one IndexedDB database, so a
+  reader of two languages keeps one history; items of the other language simply aren't
+  candidates. Sections or a language field in the shards were the alternatives: sections are
+  shown to readers and carry the category, and a new item field would change the format the CLI
+  shares. Catalogs that are no longer written (Polylang turned on or off, a language removed)
+  lose their manifest first and their shards one run later, as an emptied catalog does.
 
 ### 4. Security
 

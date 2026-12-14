@@ -45,7 +45,6 @@ final class Hunch_Settings {
 			'related_auto'     => true,
 			'related_count'    => 4,
 			'related_same'     => false,
-			'transformers_url' => 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js',
 		);
 	}
 
@@ -97,8 +96,6 @@ final class Hunch_Settings {
 		$out['related_auto']     = ! empty( $input['related_auto'] );
 		$out['related_same']     = ! empty( $input['related_same'] );
 		$out['related_count']    = max( 1, min( 12, isset( $input['related_count'] ) ? (int) $input['related_count'] : 4 ) );
-		$url                     = isset( $input['transformers_url'] ) ? esc_url_raw( trim( (string) $input['transformers_url'] ), array( 'https', 'http' ) ) : '';
-		$out['transformers_url'] = '' === $url ? $defaults['transformers_url'] : $url;
 		return $out;
 	}
 }

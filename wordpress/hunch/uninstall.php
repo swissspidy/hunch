@@ -26,17 +26,30 @@ function hunch_uninstall_site() {
 	if ( ! is_dir( $dir ) ) {
 		return;
 	}
-	$files = array_merge(
-		(array) glob( $dir . '/shards/*.hunch' ),
-		(array) glob( $dir . '/shards/*.tmp' ),
-		array( $dir . '/manifest.json', $dir . '/manifest.json.tmp', $dir . '/.htaccess' )
-	);
-	foreach ( $files as $file ) {
-		if ( is_string( $file ) && is_file( $file ) ) {
-			wp_delete_file( $file );
+	// The site's catalog, and with Polylang one per language in a directory of its own.
+	$catalogs = array_merge( array( $dir ), array_filter( (array) glob( $dir . '/*', GLOB_ONLYDIR ), 'is_string' ) );
+	foreach ( $catalogs as $catalog ) {
+		if ( $catalog !== $dir && 'shards' === basename( $catalog ) ) {
+			continue;
+		}
+		$files = array_merge(
+			(array) glob( $catalog . '/shards/*.hunch' ),
+			(array) glob( $catalog . '/shards/*.tmp' ),
+			array( $catalog . '/manifest.json', $catalog . '/manifest.json.tmp' )
+		);
+		foreach ( $files as $file ) {
+			if ( is_string( $file ) && is_file( $file ) ) {
+				wp_delete_file( $file );
+			}
+		}
+		@rmdir( $catalog . '/shards' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- best effort.
+		if ( $catalog !== $dir ) {
+			@rmdir( $catalog ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- best effort.
 		}
 	}
-	@rmdir( $dir . '/shards' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- best effort.
+	if ( is_file( $dir . '/.htaccess' ) ) {
+		wp_delete_file( $dir . '/.htaccess' );
+	}
 	@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- best effort.
 }
 
