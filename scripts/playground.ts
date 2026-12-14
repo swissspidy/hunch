@@ -34,6 +34,7 @@ import { htmlToText } from '../src/node/text.ts';
 /** How many recent versioned nightly zips to keep published alongside the current one. */
 const MAX_RETAINED_ARCHIVES = 20;
 const MAX_ARCHIVE_BYTES = 5 * 1024 * 1024;
+const FETCH_ATTEMPTS = 3;
 const VERSION_PATTERN = /^[0-9A-Za-z.+-]+$/;
 
 const { values } = parseArgs({
@@ -251,58 +252,79 @@ async function retainPreviousArchives(
     }
     seen.add(candidate.version);
 
-    try {
-      const res = await fetch(new URL(candidate.file, retainBase), {
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!res.ok || new URL(res.url).origin !== retainBase.origin) {
-        console.error(`warning: skipping retained archive ${candidate.file} (HTTP ${res.status})`);
-        continue;
-      }
-      const contentLength = Number(res.headers.get('content-length') ?? 0);
-      if (contentLength > MAX_ARCHIVE_BYTES) {
-        console.error(
-          `warning: skipping retained archive ${candidate.file} (content-length ${contentLength})`,
-        );
-        continue;
-      }
-      const bytes = Buffer.from(await res.arrayBuffer());
-      if (bytes.length === 0 || bytes.length > MAX_ARCHIVE_BYTES) {
-        console.error(
-          `warning: skipping retained archive ${candidate.file} (unexpected size ${bytes.length})`,
-        );
-        continue;
-      }
-      if (!verifyArchiveVersion(bytes, candidate.version)) {
-        console.error(
-          `warning: skipping retained archive ${candidate.file} (version or integrity check failed)`,
-        );
-        continue;
-      }
-      await writeFile(join(outDir, candidate.file), bytes);
-      kept.push(candidate);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`warning: skipping retained archive ${candidate.file} (${message})`);
+    const bytes = await fetchBytesWithRetry(
+      new URL(candidate.file, retainBase),
+      retainBase.origin,
+      15_000,
+    );
+    if (!bytes) {
+      console.error(`warning: skipping retained archive ${candidate.file} (HTTP 404)`);
+      continue;
     }
+    if (bytes.length === 0 || bytes.length > MAX_ARCHIVE_BYTES) {
+      console.error(
+        `warning: skipping retained archive ${candidate.file} (unexpected size ${bytes.length})`,
+      );
+      continue;
+    }
+    if (!verifyArchiveVersion(bytes, candidate.version)) {
+      console.error(
+        `warning: skipping retained archive ${candidate.file} (version or integrity check failed)`,
+      );
+      continue;
+    }
+    await writeFile(join(outDir, candidate.file), bytes);
+    kept.push(candidate);
   }
   return kept;
 }
 
-async function fetchJson(url: URL, expectedOrigin: string): Promise<unknown> {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok || new URL(res.url).origin !== expectedOrigin) return null;
-    return await res.json();
-  } catch {
-    return null;
+async function fetchBytesWithRetry(
+  url: URL,
+  expectedOrigin: string,
+  timeoutMs: number,
+): Promise<Buffer | null> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt++) {
+    let retryable = true;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+      if (new URL(res.url).origin !== expectedOrigin) {
+        retryable = false;
+        throw new Error(`Unexpected cross-origin redirect for ${url.href}`);
+      }
+      if (res.status === 404) return null;
+      if (!res.ok) {
+        retryable = res.status === 408 || res.status === 429 || res.status >= 500;
+        throw new Error(`HTTP ${res.status} fetching ${url.href}`);
+      }
+      const contentLength = Number(res.headers.get('content-length') ?? 0);
+      if (contentLength > MAX_ARCHIVE_BYTES) {
+        retryable = false;
+        throw new Error(`Response too large (${contentLength} bytes) for ${url.href}`);
+      }
+      return Buffer.from(await res.arrayBuffer());
+    } catch (err) {
+      lastError = err;
+      if (!retryable) throw err;
+    }
+    if (attempt < FETCH_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, attempt * 250));
+    }
   }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+async function fetchJson(url: URL, expectedOrigin: string): Promise<unknown> {
+  const bytes = await fetchBytesWithRetry(url, expectedOrigin, 10_000);
+  if (!bytes) return null;
+  return JSON.parse(bytes.toString('utf8')) as unknown;
 }
 
 function verifyArchiveVersion(zip: Buffer, expectedVersion: string): boolean {
-  const php = readZipEntry(zip, 'hunch/hunch.php');
-  if (php === null) return false;
   try {
+    const php = readZipEntry(zip, 'hunch/hunch.php');
+    if (php === null) return false;
     return (
       header(php, 'Version') === expectedVersion &&
       php.includes(`define( 'HUNCH_VERSION', '${expectedVersion}' );`)

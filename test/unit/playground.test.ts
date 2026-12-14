@@ -169,10 +169,14 @@ test('non-nightly builds (PR artifacts and ordinary zips) stay opted out of the 
 });
 
 test('nightly builds retain verified previous versioned archives across deployments', async (t) => {
+  const deployPrev = await tempDir();
   const deployA = await tempDir();
   const deployB = await tempDir();
   const deployFallback = await tempDir();
   const deployEmpty = await tempDir();
+  const deployOutage = await tempDir();
+  const deployZipOutage = await tempDir();
+  const verPrev = '0.1.20261214.173000-0000000';
   const verA = '0.1.20261214.180000-aaaaaaa';
   const verB = '0.1.20261214.190000-bbbbbbb';
   const verBad = '0.1.20261214.170000-badbad0';
@@ -183,11 +187,22 @@ test('nightly builds retain verified previous versioned archives across deployme
     '--url',
     'https://example.github.io/hunch',
     '--out',
+    deployPrev,
+    '--version',
+    verPrev,
+    '--nightly',
+  ]);
+  await execFile(process.execPath, [
+    'scripts/playground.ts',
+    '--url',
+    'https://example.github.io/hunch',
+    '--out',
     deployA,
     '--version',
     verA,
     '--nightly',
   ]);
+  const zipPrev = await readFile(join(deployPrev, `hunch-${verPrev}.zip`));
   const zipA = await readFile(join(deployA, `hunch-${verA}.zip`));
   const updateA = await readFile(join(deployA, 'update.json'));
 
@@ -199,6 +214,8 @@ test('nightly builds retain verified previous versioned archives across deployme
         JSON.stringify({
           archives: [
             { version: verA, file: `hunch-${verA}.zip` },
+            // Older valid archive listed ONLY in archives.json (not update.json).
+            { version: verPrev, file: `hunch-${verPrev}.zip` },
             { version: verBad, file: `hunch-${verBad}.zip` },
             { version: verMissing, file: `hunch-${verMissing}.zip` },
             { version: '../escape', file: 'hunch-../escape.zip' },
@@ -207,15 +224,37 @@ test('nightly builds retain verified previous versioned archives across deployme
       ),
     ],
     [`/wordpress/hunch-${verA}.zip`, zipA],
+    [`/wordpress/hunch-${verPrev}.zip`, zipPrev],
     // Mismatched archive: claims verBad in filename, actually contains verA's bytes.
     [`/wordpress/hunch-${verBad}.zip`, zipA],
-    // Fallback path: update.json only (no archives.json yet).
+    // Fallback path: update.json only (archives.json is 404).
     ['/legacy/update.json', updateA],
     [`/legacy/hunch-${verA}.zip`, zipA],
+    // Persistent 503 on a retained ZIP (manifest succeeds, archive fails).
+    ['/zip-outage/update.json', updateA],
   ]);
 
+  // Simulate transient 503 on the first attempt for archives.json and verPrev's zip.
+  const flakyHits = new Map<string, number>();
+  const flakyPaths = new Set(['/wordpress/archives.json', `/wordpress/hunch-${verPrev}.zip`]);
+
   const server = createServer((req, res) => {
-    const body = routes.get(req.url ?? '');
+    const path = req.url ?? '';
+    if (path.startsWith('/outage/') || path === `/zip-outage/hunch-${verA}.zip`) {
+      res.writeHead(503);
+      res.end('service unavailable');
+      return;
+    }
+    if (flakyPaths.has(path)) {
+      const count = (flakyHits.get(path) ?? 0) + 1;
+      flakyHits.set(path, count);
+      if (count === 1) {
+        res.writeHead(503);
+        res.end('transient error');
+        return;
+      }
+    }
+    const body = routes.get(path);
     if (!body) {
       res.writeHead(404);
       res.end('not found');
@@ -228,7 +267,8 @@ test('nightly builds retain verified previous versioned archives across deployme
   t.after(() => server.close());
   const { port } = server.address() as AddressInfo;
 
-  // Deploy B retains valid verA, skips tampered verBad and missing verMissing.
+  // Deploy B recovers from transient 503s, retains valid verA and archives.json-only verPrev,
+  // and skips tampered verBad and 404 verMissing.
   await execFile(process.execPath, [
     'scripts/playground.ts',
     '--url',
@@ -242,8 +282,11 @@ test('nightly builds retain verified previous versioned archives across deployme
     `http://127.0.0.1:${port}/wordpress/`,
   ]);
 
-  const retainedA = await readFile(join(deployB, `hunch-${verA}.zip`));
-  assert.ok(retainedA.equals(zipA));
+  assert.equal(flakyHits.get('/wordpress/archives.json'), 2);
+  assert.equal(flakyHits.get(`/wordpress/hunch-${verPrev}.zip`), 2);
+
+  assert.ok((await readFile(join(deployB, `hunch-${verA}.zip`))).equals(zipA));
+  assert.ok((await readFile(join(deployB, `hunch-${verPrev}.zip`))).equals(zipPrev));
   await assert.rejects(stat(join(deployB, `hunch-${verBad}.zip`)));
   await assert.rejects(stat(join(deployB, `hunch-${verMissing}.zip`)));
 
@@ -256,10 +299,11 @@ test('nightly builds retain verified previous versioned archives across deployme
     archives: [
       { version: verB, file: `hunch-${verB}.zip` },
       { version: verA, file: `hunch-${verA}.zip` },
+      { version: verPrev, file: `hunch-${verPrev}.zip` },
     ],
   });
 
-  // Fallback case: remote serves update.json without archives.json yet.
+  // Legacy-feed fallback: archives.json returns 404, update.json retains verA cleanly.
   await execFile(process.execPath, [
     'scripts/playground.ts',
     '--url',
@@ -296,4 +340,34 @@ test('nightly builds retain verified previous versioned archives across deployme
   assert.deepEqual(JSON.parse(await readFile(join(deployEmpty, 'archives.json'), 'utf8')), {
     archives: [{ version: verB, file: `hunch-${verB}.zip` }],
   });
+
+  // Persistent 503 on manifests or a retained ZIP fails the build instead of dropping archives.
+  await assert.rejects(
+    execFile(process.execPath, [
+      'scripts/playground.ts',
+      '--url',
+      'https://example.github.io/hunch',
+      '--out',
+      deployOutage,
+      '--version',
+      verB,
+      '--nightly',
+      '--retain-from',
+      `http://127.0.0.1:${port}/outage/`,
+    ]),
+  );
+  await assert.rejects(
+    execFile(process.execPath, [
+      'scripts/playground.ts',
+      '--url',
+      'https://example.github.io/hunch',
+      '--out',
+      deployZipOutage,
+      '--version',
+      verB,
+      '--nightly',
+      '--retain-from',
+      `http://127.0.0.1:${port}/zip-outage/`,
+    ]),
+  );
 });
