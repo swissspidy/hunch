@@ -171,14 +171,17 @@ export async function syncWordPress(options: WpSyncOptions): Promise<void> {
       // redirect policy.
       if (method === 'GET' && res.status === 404 && !isRestError(res.data)) {
         const fallback = await wpFetch(buildRouteUrl(siteBase, 'query', route), method, auth, body);
-        if ((fallback.ok && fallback.validJson) || isRestError(fallback.data)) {
+        if (
+          (fallback.ok && fallback.validJson && isRecord(fallback.data)) ||
+          isRestError(fallback.data)
+        ) {
           routeMode = 'query';
           return fallback;
         }
       }
     }
-    if (res.ok && res.text && !res.validJson) {
-      throw new Error(`${method} ${url.href} did not return valid JSON`);
+    if (res.ok && (!res.validJson || !isRecord(res.data))) {
+      throw new Error(`${method} ${url.href} did not return a valid JSON object`);
     }
     return res;
   };
@@ -225,6 +228,9 @@ export async function syncWordPress(options: WpSyncOptions): Promise<void> {
         continue;
       }
       if (!res.ok) throw httpError('PUT', `posts/${item.id}/vector`, res);
+      if (!isRecord(res.data) || res.data.stored !== true) {
+        throw new Error(`PUT /hunch/v1/posts/${item.id}/vector returned an unexpected payload`);
+      }
       embedded++;
     }
   };
@@ -471,7 +477,7 @@ function parseSiteBase(raw: string): URL {
   if (url.username || url.password) {
     throw new Error('Do not put credentials in --site; use --user and HUNCH_WP_PASSWORD');
   }
-  if (url.search || url.hash) {
+  if (url.search || url.hash || raw.includes('?') || raw.includes('#')) {
     throw new Error('--site must be a site URL without a query string or fragment');
   }
   const isLoopback =
@@ -480,7 +486,8 @@ function parseSiteBase(raw: string): URL {
   if (url.protocol !== 'https:' && !isLoopback) {
     throw new Error(`Refusing to send credentials over non-HTTPS --site "${raw}"`);
   }
-  return new URL(url.href.endsWith('/') ? url.href : `${url.href}/`);
+  if (!url.pathname.endsWith('/')) url.pathname += '/';
+  return url;
 }
 
 function buildRouteUrl(siteBase: URL, mode: RouteMode, route: string): URL {

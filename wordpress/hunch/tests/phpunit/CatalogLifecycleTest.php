@@ -818,6 +818,13 @@ final class CatalogLifecycleTest extends TestCase {
 		$this->assertLessThanOrEqual( time() + 35, wp_next_scheduled( Hunch_Catalog::HOOK ) );
 		delete_option( Hunch_Catalog::LOCK );
 
+		// When a 30s rebuild is already queued, WP-Cron rejects the duplicate retry and RETRIES stays put.
+		delete_option( Hunch_Catalog::RETRIES );
+		$GLOBALS['hunch_catalog_test']['cron'] = array( Hunch_Catalog::HOOK => array( time() + 30 ) );
+		@Hunch_Catalog::scheduled_regenerate();
+		$this->assertFalse( get_option( Hunch_Catalog::RETRIES, false ) );
+		$this->assertCount( 1, $GLOBALS['hunch_catalog_test']['cron'][ Hunch_Catalog::HOOK ] );
+
 		// Exhausting scheduled retries clears RETRIES, yet needs_regeneration() stays true.
 		update_option( Hunch_Catalog::RETRIES, Hunch_Catalog::MAX_RETRIES );
 		$GLOBALS['hunch_catalog_test']['cron'] = array();
@@ -844,6 +851,16 @@ final class CatalogLifecycleTest extends TestCase {
 		$cli->import( array( $file ), array( 'regenerate' => true ) );
 		$this->assertSame( array( 'Nothing to import.' ), $GLOBALS['hunch_catalog_test']['cli']['success'] );
 		$this->assertSame( $clears_before, $GLOBALS['hunch_catalog_test']['cron_clears'] );
+
+		// A newer DIRTY token written mid-rebuild is not deleted when the older rebuild finishes.
+		update_option( Hunch_Catalog::DIRTY, 'initial-token', false );
+		$GLOBALS['hunch_catalog_test']['on_runtime_flush'] = static function () {
+			update_option( Hunch_Catalog::DIRTY, 'newer-token', false );
+		};
+		$this->assertIsArray( Hunch_Catalog::regenerate_now() );
+		unset( $GLOBALS['hunch_catalog_test']['on_runtime_flush'] );
+		$this->assertSame( 'newer-token', get_option( Hunch_Catalog::DIRTY, false ) );
+		$this->assertTrue( Hunch_Catalog::needs_regeneration() );
 	}
 
 	public function test_stale_reconciled_and_check_reconciliation() {

@@ -579,6 +579,14 @@ test('hunch wp-sync validates --site, credentials, redirects, cursor, and model'
     /without a query string/,
   );
   await assert.rejects(
+    runCli(['wp-sync', '--site', 'https://example.com/blog?'], env),
+    /without a query string/,
+  );
+  await assert.rejects(
+    runCli(['wp-sync', '--site', 'https://example.com/blog#'], env),
+    /without a query string/,
+  );
+  await assert.rejects(
     runCli(['wp-sync', '--site', 'https://example.com'], { HUNCH_WP_USER: 'alice' }),
     /HUNCH_WP_PASSWORD/,
   );
@@ -587,13 +595,23 @@ test('hunch wp-sync validates --site, credentials, redirects, cursor, and model'
     /cannot contain ":"/,
   );
 
-  let mode: 'redirect' | 'stuck-cursor' | 'missing-done' | 'model-mismatch' | 'unpinned' =
-    'redirect';
+  let mode:
+    | 'redirect'
+    | 'empty-200'
+    | 'stuck-cursor'
+    | 'missing-done'
+    | 'model-mismatch'
+    | 'unpinned' = 'redirect';
   await withServer(
     (req, res) => {
       const url = new URL(req.url!, 'http://127.0.0.1');
       if (mode === 'redirect') {
         res.writeHead(301, { Location: 'https://other.example/wp-json/hunch/v1/status' });
+        res.end();
+        return;
+      }
+      if (mode === 'empty-200') {
+        res.writeHead(200);
         res.end();
         return;
       }
@@ -620,6 +638,12 @@ test('hunch wp-sync validates --site, credentials, redirects, cursor, and model'
     },
     async (origin) => {
       await assert.rejects(runCli(['wp-sync', '--site', origin], env), /Refusing redirect/);
+
+      mode = 'empty-200';
+      await assert.rejects(
+        runCli(['wp-sync', '--site', origin], env),
+        /did not return a valid JSON object/,
+      );
 
       mode = 'stuck-cursor';
       await assert.rejects(runCli(['wp-sync', '--site', origin], env), /did not advance cursor/);

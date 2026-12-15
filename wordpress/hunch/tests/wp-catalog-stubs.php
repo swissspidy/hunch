@@ -137,6 +137,9 @@ if ( ! function_exists( '_prime_post_caches' ) ) {
 if ( ! function_exists( 'wp_cache_flush_runtime' ) ) {
 	function wp_cache_flush_runtime() {
 		++$GLOBALS['hunch_catalog_test']['runtime_flushes'];
+		if ( isset( $GLOBALS['hunch_catalog_test']['on_runtime_flush'] ) && is_callable( $GLOBALS['hunch_catalog_test']['on_runtime_flush'] ) ) {
+			call_user_func( $GLOBALS['hunch_catalog_test']['on_runtime_flush'] );
+		}
 		return true;
 	}
 }
@@ -159,7 +162,16 @@ if ( ! function_exists( 'wp_next_scheduled' ) ) {
 
 if ( ! function_exists( 'wp_schedule_single_event' ) ) {
 	function wp_schedule_single_event( $timestamp, $hook ) {
-		$GLOBALS['hunch_catalog_test']['cron'][ $hook ][] = (int) $timestamp;
+		$timestamp = (int) $timestamp;
+		// Mirror WP core's 10-minute duplicate-event suppression for the same hook and args.
+		if ( ! empty( $GLOBALS['hunch_catalog_test']['cron'][ $hook ] ) ) {
+			foreach ( $GLOBALS['hunch_catalog_test']['cron'][ $hook ] as $existing ) {
+				if ( abs( $existing - $timestamp ) <= 10 * MINUTE_IN_SECONDS ) {
+					return false;
+				}
+			}
+		}
+		$GLOBALS['hunch_catalog_test']['cron'][ $hook ][] = $timestamp;
 		sort( $GLOBALS['hunch_catalog_test']['cron'][ $hook ], SORT_NUMERIC );
 		return true;
 	}

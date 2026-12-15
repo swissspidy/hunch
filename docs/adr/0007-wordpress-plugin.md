@@ -90,11 +90,12 @@ policy to static plugin assets such as `assets/embed-worker.js` (or disallow wor
   key and the space, so switching makes every stored vector stale: the files publish only
   vectors of the current variant, and **Build index** re-embeds. Mixing variants in one catalog
   is never allowed.
-- **The post's text never leaves the site.** It goes from the site to the editor's own browser
-  over the REST API. The model's weights come from the Hugging Face Hub and Transformers.js from
-  jsDelivr. Neither request carries post text. Both URLs can be self-hosted (a setting and a
-  filter for Transformers.js; the settings field for its URL was dropped after 0.1.0: the
-  filter is enough for the few sites that self-host it).
+- **The post's text stays with the site's own operator.** It goes from the site to the editor's
+  own browser over the REST API, or (with `hunch wp-sync` and `wp hunch`) to the machine running
+  the CLI. The model's weights come from the Hugging Face Hub and Transformers.js from jsDelivr;
+  inference runs locally and neither request carries post text. Both URLs can be self-hosted (a
+  setting and a filter for Transformers.js; the settings field for its URL was dropped after
+  0.1.0: the filter is enough for the few sites that self-host it).
 
 ### 2. PHP writes the files, byte for byte as the CLI does
 

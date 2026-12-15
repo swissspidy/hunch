@@ -752,8 +752,9 @@ final class Hunch_Catalog {
 	private static function schedule_retry() {
 		$retries = (int) get_option( self::RETRIES, 0 ) + 1;
 		if ( $retries <= self::MAX_RETRIES ) {
-			update_option( self::RETRIES, $retries, false );
-			wp_schedule_single_event( time() + 60 * ( 2 ** $retries ), self::HOOK );
+			if ( wp_schedule_single_event( time() + 60 * ( 2 ** $retries ), self::HOOK ) ) {
+				update_option( self::RETRIES, $retries, false );
+			}
 		} else {
 			// Given up: the next change or "Build index" starts again.
 			delete_option( self::RETRIES );
@@ -976,9 +977,10 @@ final class Hunch_Catalog {
 		}
 		update_option( self::STATE, $state, false );
 		if ( '' !== $dirty_token ) {
-			wp_cache_delete( self::DIRTY, 'options' );
-			if ( (string) get_option( self::DIRTY, '' ) === $dirty_token ) {
-				delete_option( self::DIRTY );
+			global $wpdb;
+			$deleted = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::DIRTY, $dirty_token ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- atomic compare-and-delete, as in unlock().
+			if ( $deleted ) {
+				wp_cache_delete( self::DIRTY, 'options' );
 			}
 		}
 		self::clear_status_cache();
