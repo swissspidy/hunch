@@ -301,7 +301,9 @@ final class Hunch_Front {
 			$query['posts_per_page'] = $count - count( $fallback );
 			$fallback                = array_merge( $fallback, get_posts( $query ) );
 		}
-		$manifest   = Hunch_Catalog::manifest_url( $language );
+		// Without a vector for the current model, the post isn't in the catalog yet: leave the
+		// server-rendered fallback as-is so visitors don't fetch every shard looking for it.
+		$manifest   = Hunch_Catalog::has_vector( $post ) ? Hunch_Catalog::manifest_url( $language ) : null;
 		$attributes = null;
 		if ( $manifest ) {
 			$attributes = array(

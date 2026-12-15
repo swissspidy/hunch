@@ -27,9 +27,66 @@ final class Hunch_Admin {
 		add_action( 'admin_init', array( __CLASS__, 'register_settings' ) );
 		add_action( 'admin_init', array( __CLASS__, 'privacy_policy' ) );
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ) );
+		add_action( 'admin_notices', array( __CLASS__, 'pending_notice' ) );
 		add_action( 'init', array( __CLASS__, 'register_scripts' ) );
 		add_action( 'enqueue_block_editor_assets', array( __CLASS__, 'editor_assets' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( HUNCH_FILE ), array( __CLASS__, 'action_links' ) );
+	}
+
+	/**
+	 * Reminds administrators on the Dashboard and indexed post-type list screens when published
+	 * posts are missing a vector or changed since they were embedded (for example, after a WP-CLI,
+	 * REST API, import or scheduled publish).
+	 */
+	public static function pending_notice() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		if ( ! $screen ) {
+			return;
+		}
+		$is_dashboard = 'dashboard' === $screen->base;
+		$is_post_list = 'edit' === $screen->base
+			&& in_array( $screen->post_type, (array) Hunch_Settings::get( 'post_types' ), true );
+		if ( ! $is_dashboard && ! $is_post_list ) {
+			return;
+		}
+
+		$counts  = Hunch_Catalog::cached_counts();
+		$missing = (int) $counts['missing'];
+		$stale   = (int) $counts['stale'];
+		if ( 0 === $missing && 0 === $stale ) {
+			return;
+		}
+
+		if ( $missing > 0 && 0 === $stale ) {
+			$message = sprintf(
+				/* translators: %d: number of published posts without a vector */
+				_n( 'Hunch: %d published post has no vector yet.', 'Hunch: %d published posts have no vector yet.', $missing, 'hunch' ),
+				$missing
+			);
+		} elseif ( 0 === $missing ) {
+			$message = sprintf(
+				/* translators: %d: number of published posts edited since embedding */
+				_n( 'Hunch: %d published post changed since it was embedded.', 'Hunch: %d published posts changed since they were embedded.', $stale, 'hunch' ),
+				$stale
+			);
+		} else {
+			$total   = $missing + $stale;
+			$message = sprintf(
+				/* translators: %d: number of published posts needing embedding or re-embedding */
+				_n( 'Hunch: %d published post needs embedding or re-embedding.', 'Hunch: %d published posts need embedding or re-embedding.', $total, 'hunch' ),
+				$total
+			);
+		}
+
+		printf(
+			'<div class="notice notice-info"><p>%s <a href="%s">%s</a></p></div>',
+			esc_html( $message ),
+			esc_url( admin_url( 'options-general.php?page=' . self::PAGE ) ),
+			esc_html__( 'Build index', 'hunch' )
+		);
 	}
 
 	/**
@@ -82,19 +139,12 @@ final class Hunch_Admin {
 	 * The embedding script shared by the editor and the "Build index" screen.
 	 */
 	public static function register_scripts() {
-		$model = Hunch_Catalog::model();
 		wp_register_script( 'hunch-embed', plugins_url( 'assets/embed.js', HUNCH_FILE ), array( 'wp-api-fetch' ), HUNCH_VERSION, true );
 		wp_add_inline_script(
 			'hunch-embed',
 			'window.hunchEmbedConfig = ' . wp_json_encode(
 				array(
-					'model'           => array(
-						'id'         => $model['id'],
-						'revision'   => $model['revision'],
-						'dtype'      => $model['dtype'],
-						'file'       => isset( $model['file'] ) ? $model['file'] : null,
-						'nativeDims' => $model['nativeDims'],
-					),
+					'model'           => Hunch_Catalog::model_info(),
 					/**
 					 * Filters where the editor's browser loads Transformers.js from. Host it on
 					 * the site to avoid the CDN.
@@ -150,6 +200,21 @@ final class Hunch_Admin {
 						(int) $status['embedded'],
 						(int) $status['total']
 					);
+					if ( ! empty( $status['stale'] ) ) {
+						echo ' ';
+						printf(
+							esc_html(
+								/* translators: %d: published posts edited since embedding */
+								_n(
+									'%d changed since it was embedded and will be re-embedded on the next build.',
+									'%d changed since they were embedded and will be re-embedded on the next build.',
+									(int) $status['stale'],
+									'hunch'
+								)
+							),
+							(int) $status['stale']
+						);
+					}
 					if ( ! empty( $status['state']['version'] ) ) {
 						echo ' ';
 						printf(

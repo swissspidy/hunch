@@ -1,7 +1,8 @@
 <?php
 /**
- * REST routes for the editor's browser (`hunch/v1`). Every route needs a logged-in user with
- * the right capability; the REST API's cookie authentication checks the `wp_rest` nonce.
+ * REST routes for the editor's browser and the `hunch` CLI (`hunch/v1`). Every route needs an
+ * authenticated user with the right capability (cookie + `wp_rest` nonce in wp-admin, or an
+ * Application Password from scripts and the CLI).
  *
  * @package Hunch
  */
@@ -144,12 +145,13 @@ final class Hunch_Rest {
 				'hash'    => $input['hash'],
 				'indexed' => Hunch_Catalog::is_indexed( $post ),
 				'current' => Hunch_Catalog::is_current( $post, $input['hash'] ),
+				'model'   => Hunch_Catalog::model_info(),
 			)
 		);
 	}
 
 	/**
-	 * Stores a vector the browser made from the post's current input.
+	 * Stores a vector the browser or CLI made from the post's current input.
 	 *
 	 * @param WP_REST_Request $request The request.
 	 * @return WP_REST_Response|WP_Error
@@ -174,13 +176,16 @@ final class Hunch_Rest {
 	}
 
 	/**
-	 * Posts that need a vector.
+	 * Posts that need a vector, with the site's active model.
 	 *
 	 * @param WP_REST_Request $request The request.
 	 * @return WP_REST_Response
 	 */
 	public static function get_pending( WP_REST_Request $request ) {
-		return rest_ensure_response( Hunch_Catalog::pending( (int) $request['after'], (int) $request['limit'] ) );
+		return rest_ensure_response(
+			array( 'model' => Hunch_Catalog::model_info() )
+			+ Hunch_Catalog::pending( (int) $request['after'], (int) $request['limit'] )
+		);
 	}
 
 	/**

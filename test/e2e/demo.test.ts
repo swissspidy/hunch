@@ -196,6 +196,54 @@ test('the server-rendered fallback stays when the manifest cannot load', async (
   await context.close();
 });
 
+test('the server-rendered fallback stays when the item is not in the catalog yet', async () => {
+  const context = await site.browser.newContext(DESKTOP);
+  const page = await context.newPage();
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/items/cold-brew.html', async (route) => {
+    const response = await route.fetch();
+    const html = (await response.text()).replaceAll(
+      'item="cold-brew"',
+      'item="not-in-catalog-yet"',
+    );
+    await route.fulfill({ response, body: html });
+  });
+  await page.route('**/hunch/manifest.json', (route) => gate.then(() => route.continue()));
+  await page.addInitScript(() => {
+    document.addEventListener(
+      'hunch:ready',
+      (event) => {
+        if ((event.target as Element | null)?.tagName === 'HUNCH-RELATED') {
+          (window as unknown as { readyDetail: unknown }).readyDetail = (
+            event as CustomEvent
+          ).detail;
+        }
+      },
+      true,
+    );
+  });
+  await page.goto(`${site.origin}/items/cold-brew.html`);
+  assert.equal(await page.locator('hunch-related').getAttribute('item'), 'not-in-catalog-yet');
+  const fallback = await slots(page);
+  assert.ok(fallback.length > 0);
+  release();
+  await ready(page);
+  assert.deepEqual(await slots(page), fallback);
+  const hidden = await page.$$eval('hunch-related [data-hunch-slot]', (els) =>
+    els.map((el) => (el as HTMLElement).hidden),
+  );
+  assert.deepEqual(
+    hidden,
+    fallback.map(() => false),
+  );
+  const detail = await page.evaluate(
+    () => (window as unknown as { readyDetail: unknown }).readyDetail,
+  );
+  assert.deepEqual(detail, { recommendations: [] });
+  await context.close();
+});
+
 test('on a plain-HTTP site (no SubtleCrypto), fetch checks the shards’ hashes', async () => {
   // The demo under an origin that isn't localhost, so the page is not a secure context.
   const context = await site.browser.newContext(DESKTOP);

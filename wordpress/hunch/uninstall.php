@@ -27,8 +27,9 @@ function hunch_uninstall_site() {
 	foreach ( array( 'hunch_settings', 'hunch_state', 'hunch_retries', 'hunch_regenerating' ) as $option ) {
 		delete_option( $option );
 	}
+	delete_transient( 'hunch_status_counts' );
 	wp_clear_scheduled_hook( 'hunch_regenerate' );
-	foreach ( array( '_hunch_vector', '_hunch_hash', '_hunch_model' ) as $key ) {
+	foreach ( array( '_hunch_vector', '_hunch_hash', '_hunch_model', '_hunch_stale' ) as $key ) {
 		delete_post_meta_by_key( $key );
 	}
 

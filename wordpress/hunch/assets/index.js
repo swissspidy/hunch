@@ -72,9 +72,12 @@
       if (embedded > 0 || !stopping) {
         status.value = 'Writing the index…';
         const state = await wp.apiFetch({ path: '/hunch/v1/regenerate', method: 'POST' });
+        const remaining = [];
+        if (state.pending) remaining.push(`${state.pending} still without a vector`);
+        if (state.stale) remaining.push(`${state.stale} still outdated`);
         status.value =
           `${stopping ? 'Stopped. ' : ''}Embedded ${embedded} posts${failed ? `, ${failed} failed` : ''}. ` +
-          `The index has ${state.count} posts${state.pending ? `, ${state.pending} still without a vector` : ''}.`;
+          `The index has ${state.count} posts${remaining.length ? `, ${remaining.join(', ')}` : ''}.`;
       } else {
         status.value = 'Stopped.';
       }

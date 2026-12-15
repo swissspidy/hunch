@@ -13,13 +13,15 @@ defined( 'ABSPATH' ) || exit;
  */
 final class Hunch_Catalog {
 
-	const META_VECTOR = '_hunch_vector';
-	const META_HASH   = '_hunch_hash';
-	const META_MODEL  = '_hunch_model';
-	const HOOK        = 'hunch_regenerate';
-	const STATE       = 'hunch_state';
-	const LOCK        = 'hunch_regenerating';
-	const RETRIES     = 'hunch_retries';
+	const META_VECTOR      = '_hunch_vector';
+	const META_HASH        = '_hunch_hash';
+	const META_MODEL       = '_hunch_model';
+	const META_STALE       = '_hunch_stale';
+	const HOOK             = 'hunch_regenerate';
+	const STATE            = 'hunch_state';
+	const LOCK             = 'hunch_regenerating';
+	const RETRIES          = 'hunch_retries';
+	const STATUS_TRANSIENT = 'hunch_status_counts';
 
 	/**
 	 * Seconds after which a lock left by a run that died (a fatal error, a timeout) is taken over.
@@ -37,8 +39,11 @@ final class Hunch_Catalog {
 	public static function init() {
 		add_action( self::HOOK, array( __CLASS__, 'scheduled_regenerate' ) );
 		add_action( 'transition_post_status', array( __CLASS__, 'on_transition' ), 10, 3 );
+		add_action( 'wp_after_insert_post', array( __CLASS__, 'on_after_insert' ), 10, 2 );
+		add_action( 'deleted_post', array( __CLASS__, 'on_deleted_post' ), 10, 2 );
 		add_action( 'wp_update_comment_count', array( __CLASS__, 'on_comment_count' ) );
-		add_action( 'update_option_' . Hunch_Settings::OPTION, array( __CLASS__, 'schedule' ) );
+		add_action( 'add_option_' . Hunch_Settings::OPTION, array( __CLASS__, 'on_settings_change' ) );
+		add_action( 'update_option_' . Hunch_Settings::OPTION, array( __CLASS__, 'on_settings_change' ) );
 		add_action( 'admin_init', array( __CLASS__, 'check_languages' ) );
 	}
 
@@ -47,6 +52,7 @@ final class Hunch_Catalog {
 	 */
 	public static function deactivate() {
 		wp_clear_scheduled_hook( self::HOOK );
+		self::clear_status_cache();
 	}
 
 	/**
@@ -65,6 +71,22 @@ final class Hunch_Catalog {
 			$model = array_slice( $model, 0, 3, true ) + array( 'file' => 'model_no_gather' ) + array_slice( $model, 3, null, true );
 		}
 		return $model;
+	}
+
+	/**
+	 * The model fields an embedder (the browser or the CLI) needs to match this site's space.
+	 *
+	 * @return array{id: string, revision: string, dtype: string, file: string|null, nativeDims: int}
+	 */
+	public static function model_info() {
+		$model = self::model();
+		return array(
+			'id'         => $model['id'],
+			'revision'   => $model['revision'],
+			'dtype'      => $model['dtype'],
+			'file'       => isset( $model['file'] ) ? $model['file'] : null,
+			'nativeDims' => $model['nativeDims'],
+		);
 	}
 
 	/**
@@ -178,6 +200,17 @@ final class Hunch_Catalog {
 	}
 
 	/**
+	 * Whether the post has a stored vector for the current model (current or stale).
+	 *
+	 * @param WP_Post $post The post.
+	 * @return bool
+	 */
+	public static function has_vector( WP_Post $post ) {
+		return get_post_meta( $post->ID, self::META_MODEL, true ) === self::model_key()
+			&& '' !== get_post_meta( $post->ID, self::META_VECTOR, true );
+	}
+
+	/**
 	 * Whether the post's stored vector is for its current input and model.
 	 *
 	 * @param WP_Post $post The post.
@@ -186,8 +219,7 @@ final class Hunch_Catalog {
 	 */
 	public static function is_current( WP_Post $post, $hash ) {
 		return get_post_meta( $post->ID, self::META_HASH, true ) === $hash
-			&& get_post_meta( $post->ID, self::META_MODEL, true ) === self::model_key()
-			&& '' !== get_post_meta( $post->ID, self::META_VECTOR, true );
+			&& self::has_vector( $post );
 	}
 
 	/**
@@ -228,6 +260,8 @@ final class Hunch_Catalog {
 		update_post_meta( $post->ID, self::META_VECTOR, base64_encode( $bytes ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- binary vector data.
 		update_post_meta( $post->ID, self::META_HASH, $hash );
 		update_post_meta( $post->ID, self::META_MODEL, self::model_key() );
+		delete_post_meta( $post->ID, self::META_STALE );
+		self::clear_status_cache();
 		self::schedule();
 	}
 
@@ -285,12 +319,14 @@ final class Hunch_Catalog {
 	}
 
 	/**
-	 * Counts for the "Build index" screen.
+	 * Live counts of published posts: total, with a vector for the current model, missing a vector,
+	 * and with an outdated vector (changed since embedding). Also refreshes the transient used by
+	 * the admin notice.
 	 *
-	 * @return array{total: int, embedded: int, state: array}
+	 * @return array{total: int, embedded: int, missing: int, stale: int}
 	 */
-	public static function status() {
-		$common   = array(
+	public static function counts() {
+		$common         = array(
 			'post_type'      => (array) Hunch_Settings::get( 'post_types' ),
 			'post_status'    => 'publish',
 			'has_password'   => false,
@@ -300,22 +336,76 @@ final class Hunch_Catalog {
 			// Every language: Polylang filters queries by language unless told otherwise.
 			'lang'           => '',
 		);
-		$total    = new WP_Query( $common );
-		$embedded = new WP_Query(
-			$common + array(
-				'meta_query' => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
-					array(
-						'key'   => self::META_MODEL,
-						'value' => self::model_key(),
-					),
-				),
-			)
+		$total          = new WP_Query( $common );
+		$total_count    = (int) $total->found_posts;
+		$embedded_count = 0;
+		$stale_count    = 0;
+		if ( $total_count > 0 ) {
+			$model_clause   = array(
+				'key'   => self::META_MODEL,
+				'value' => self::model_key(),
+			);
+			$embedded       = new WP_Query(
+				$common + array(
+					'meta_query' => array( $model_clause ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				)
+			);
+			$embedded_count = (int) $embedded->found_posts;
+			if ( $embedded_count > 0 ) {
+				$stale       = new WP_Query(
+					$common + array(
+						'meta_query' => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+							$model_clause,
+							array(
+								'key'   => self::META_STALE,
+								'value' => '1',
+							),
+						),
+					)
+				);
+				$stale_count = min( $embedded_count, (int) $stale->found_posts );
+			}
+		}//end if
+		$counts = array(
+			'total'    => $total_count,
+			'embedded' => $embedded_count,
+			'missing'  => max( 0, $total_count - $embedded_count ),
+			'stale'    => $stale_count,
 		);
-		$state    = get_option( self::STATE, array() );
-		return array(
-			'total'    => (int) $total->found_posts,
-			'embedded' => (int) $embedded->found_posts,
-			'state'    => is_array( $state ) ? $state : array(),
+		set_transient( self::STATUS_TRANSIENT, $counts, 5 * MINUTE_IN_SECONDS );
+		return $counts;
+	}
+
+	/**
+	 * Cached counts for the wp-admin notice, cleared whenever posts, vectors or settings change.
+	 *
+	 * @return array{total: int, embedded: int, missing: int, stale: int}
+	 */
+	public static function cached_counts() {
+		$cached = get_transient( self::STATUS_TRANSIENT );
+		if ( is_array( $cached ) && isset( $cached['total'], $cached['embedded'], $cached['missing'], $cached['stale'] ) ) {
+			return $cached;
+		}
+		return self::counts();
+	}
+
+	/**
+	 * Drops the cached counts used by the wp-admin notice.
+	 */
+	public static function clear_status_cache() {
+		delete_transient( self::STATUS_TRANSIENT );
+	}
+
+	/**
+	 * Counts, active model and last build state for the "Build index" screen, REST API and WP-CLI.
+	 *
+	 * @return array{total: int, embedded: int, missing: int, stale: int, model: array, state: array}
+	 */
+	public static function status() {
+		$state = get_option( self::STATE, array() );
+		return self::counts() + array(
+			'model' => self::model_info(),
+			'state' => is_array( $state ) ? $state : array(),
 		);
 	}
 
@@ -331,6 +421,14 @@ final class Hunch_Catalog {
 	}
 
 	/**
+	 * Settings were added or changed: refresh cached counts and rebuild.
+	 */
+	public static function on_settings_change() {
+		self::clear_status_cache();
+		self::schedule();
+	}
+
+	/**
 	 * A post entered or left the published state, or changed while published.
 	 *
 	 * @param string  $new_status New status.
@@ -340,8 +438,60 @@ final class Hunch_Catalog {
 	public static function on_transition( $new_status, $old_status, $post ) {
 		if ( ( 'publish' === $new_status || 'publish' === $old_status )
 			&& in_array( $post->post_type, (array) Hunch_Settings::get( 'post_types' ), true ) ) {
+			self::clear_status_cache();
 			self::schedule();
 		}
+	}
+
+	/**
+	 * Marks a published post's stored vector stale (or clears the flag if reverted) once a save
+	 * finishes, including edits made via WP-CLI, the REST API or the classic editor.
+	 *
+	 * @param int     $post_id Post ID.
+	 * @param WP_Post $post    The saved post.
+	 */
+	public static function on_after_insert( $post_id, $post ) {
+		unset( $post_id );
+		if ( ! $post instanceof WP_Post || ! self::is_indexed( $post ) || ! self::has_vector( $post ) ) {
+			return;
+		}
+		self::sync_stale_meta( $post, self::input( $post )['hash'] );
+		self::clear_status_cache();
+	}
+
+	/**
+	 * A published post was permanently deleted (skipping the trash, e.g. `wp post delete --force`
+	 * or `DELETE /wp/v2/posts/<id>?force=true`), which does not fire `transition_post_status`.
+	 *
+	 * @param int     $post_id Post ID.
+	 * @param WP_Post $post    The deleted post.
+	 */
+	public static function on_deleted_post( $post_id, $post ) {
+		unset( $post_id );
+		if ( $post instanceof WP_Post
+			&& 'publish' === $post->post_status
+			&& in_array( $post->post_type, (array) Hunch_Settings::get( 'post_types' ), true ) ) {
+			self::clear_status_cache();
+			self::schedule();
+		}
+	}
+
+	/**
+	 * Keeps `_hunch_stale` in sync with whether a post's stored hash matches `$hash`.
+	 *
+	 * @param WP_Post $post The post (already known to have a vector for the current model).
+	 * @param string  $hash The post's current input hash.
+	 * @return bool True when the stored vector is stale.
+	 */
+	private static function sync_stale_meta( WP_Post $post, $hash ) {
+		$stale  = get_post_meta( $post->ID, self::META_HASH, true ) !== $hash;
+		$marked = '1' === get_post_meta( $post->ID, self::META_STALE, true );
+		if ( $stale && ! $marked ) {
+			update_post_meta( $post->ID, self::META_STALE, '1' );
+		} elseif ( ! $stale && $marked ) {
+			delete_post_meta( $post->ID, self::META_STALE );
+		}
+		return $stale;
 	}
 
 	/**
@@ -507,7 +657,7 @@ final class Hunch_Catalog {
 	/**
 	 * Writes the manifest and shards from every published post with a vector, one run at a time.
 	 *
-	 * @return array|WP_Error The new state: `version`, `count`, `pending`, `generatedAt`.
+	 * @return array|WP_Error The new state: `version`, `count`, `pending`, `stale`, `generatedAt`.
 	 */
 	public static function regenerate() {
 		$token = self::lock();
@@ -580,6 +730,7 @@ final class Hunch_Catalog {
 		$items     = array();
 		$rows      = array();
 		$pending   = 0;
+		$stale     = 0;
 		// Newest first: the catalog order, and so the cold-start order unless comments decide.
 		for ( $page = 1; ; $page++ ) {
 			$query = new WP_Query(
@@ -616,6 +767,9 @@ final class Hunch_Catalog {
 					++$pending;
 					continue;
 				}
+				if ( self::sync_stale_meta( $post, self::input( $post )['hash'] ) ) {
+					++$stale;
+				}
 				$index    = count( $items );
 				$items[]  = self::item( $post );
 				$rows[]   = Hunch_Shard::row( array_values( unpack( 'g*', $bytes ) ), (int) $settings['dims'], $settings['quantization'] );
@@ -634,6 +788,7 @@ final class Hunch_Catalog {
 			'version'     => null,
 			'count'       => count( $items ),
 			'pending'     => $pending,
+			'stale'       => $stale,
 			'generatedAt' => Hunch_Format::iso_time( time() ),
 			'catalogs'    => array(),
 			'languages'   => $keys,
@@ -706,10 +861,12 @@ final class Hunch_Catalog {
 		}
 		if ( $errors ) {
 			update_option( self::STATE, $state, false );
+			self::clear_status_cache();
 			// regenerate() records the error with this state and schedules the retries.
 			throw $errors[0];
 		}
 		update_option( self::STATE, $state, false );
+		self::clear_status_cache();
 		return $state;
 	}
 
