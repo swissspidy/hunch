@@ -83,8 +83,9 @@ fixed height and clamp titles to a fixed number of lines (see
 [`demo/style.css`](demo/style.css)). If your CSS removes the list's markers
 (`list-style: none`), add `role="list"` to it: Safari then no longer reports it as a list. Each slot is replaced by a copy of itself with the related
 item's link, title, section, date and image, so nothing moves. If the manifest can't be
-loaded, the fallback stays. The element sets `data-hunch-state` to `loading`, `ready` or
-`error`, and fires `hunch:ready` with the recommendations.
+loaded, or the item isn't in the catalog yet (no related items), the fallback stays. The
+element sets `data-hunch-state` to `loading`, `ready` or `error`, and fires `hunch:ready` with
+the recommendations.
 
 ### "For you"
 
@@ -198,6 +199,14 @@ posts after each post, a "For you" block and a block with the visitor's controls
 consent setting of your choice ([ADR 0007](docs/adr/0007-wordpress-plugin.md)).
 `npm run wordpress:build` bundles the client into the plugin and writes `wordpress/hunch.zip`.
 
+For posts published or edited outside the block editor (WP-CLI, the REST API, imports, scheduled
+posts), you can embed from any machine with Node 24+ and `@huggingface/transformers` without
+opening wp-admin: `hunch wp-sync` talks to the `hunch/v1` REST API with an Application Password,
+or pipe `wp hunch pending --all --format=json` (locally or over SSH) through `hunch embed` into
+`wp hunch import - --regenerate`. The agent skill at
+[`.agents/skills/hunch-wordpress-index/SKILL.md`](.agents/skills/hunch-wordpress-index/SKILL.md)
+(installable with `npx skills add swissspidy/hunch`) walks coding agents through both.
+
 **Try it:** [in WordPress Playground](https://swissspidy.github.io/hunch/wordpress/playground.html),
 a demo site in your browser with the demo's articles already embedded, or
 [download the latest nightly build](https://swissspidy.github.io/hunch/wordpress/hunch.zip) and
@@ -241,6 +250,8 @@ hunch build --source <file|url> [--source …] --out <dir> [options]
   --shard-by <how>        section (default) | none
   --cache-dir <dir>       Embedding cache (default: .hunch-cache)
 hunch inspect [manifest.json]
+hunch embed [--input <file|->] [provider options]
+hunch wp-sync --site <url> [--post <id>] [--user <name>] [--batch-size <n>] [--no-regenerate]
 ```
 
 `hunch --help` lists every option. A JSON catalog is an array of

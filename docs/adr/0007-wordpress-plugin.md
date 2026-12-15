@@ -42,7 +42,21 @@ policy to static plugin assets such as `assets/embed-worker.js` (or disallow wor
   8 at a time, embeds them one by one with a progress bar, then has the site write the files. It
   is resumable without stored state: posts with a current vector are skipped, so stopping, closing
   the tab or a failure loses only the post in flight. It also catches posts published outside
-  the block editor (classic editor, REST API, imports, scheduled posts).
+  the block editor (classic editor, WP-CLI, REST API, imports, scheduled posts).
+- **Headless indexing (WP-CLI and REST API):** for posts published or edited outside wp-admin,
+  the `hunch/v1` `status`, `pending` and `posts/<id>/input` routes include the active `model`
+  (`id`, `revision`, `dtype`, `file`, `nativeDims`). `hunch wp-sync` embeds pending posts (or
+  `--post <id>`) in Node over the REST API with an Application Password (`HUNCH_WP_PASSWORD`,
+  HTTPS or loopback only, refusing redirects and unpinned models, falling back to `?rest_route=`
+  on a non-REST 404 for plain permalinks). For sites reached via WP-CLI,
+  `wp hunch` (`status`, `pending`, `input`, `import`, `regenerate`) stays pure PHP with no
+  shelling out to Node: pipe `wp hunch pending --all --format=json` or `wp hunch input <id>`
+  through `hunch embed` (locally or over SSH) and into `wp hunch import - --regenerate`. Both
+  commands skip `.hunch-cache/` because post meta is the cache, and both still rebuild on a rerun
+  with nothing left to embed when `status` reports `needsRegenerate: true` (a pending `hunch_dirty`
+  change, failed build, count/version mismatch or unreconciled stale flags). An agent skill at
+  [`.agents/skills/hunch-wordpress-index/SKILL.md`](../../.agents/skills/hunch-wordpress-index/SKILL.md)
+  documents both workflows.
 - **PHP computes the model input, not the browser.** The input is the document prompt filled
   with the post's title and text (tags, comments, scripts and shortcodes removed; the first
   4,000 UTF-16 code units, as in the CLI). PHP hashes it with the CLI's embedding-cache key
@@ -53,8 +67,15 @@ policy to static plugin assets such as `assets/embed-worker.js` (or disallow wor
 - **An edited post keeps its old vector until it is embedded again.** Its title, link and section
   are published from the post as it is now, but the vector stays the last one embedded. Dropping
   the post until someone runs "Build index" (posts edited outside the block editor) would take it
-  out of every list for a typo fix; the old vector is still close to the post's meaning. "Build
-  index" lists such posts as pending and embeds them.
+  out of every list for a typo fix; the old vector is still close to the post's meaning. On
+  `wp_after_insert_post`, PHP marks such posts with `_hunch_stale` (cleared when reverted,
+  re-checked against a fresh read of the post in `store()`, and reconciled during regeneration) so
+  `status` and Settings → Hunch report both `missing` and `stale` counts. `status` also exposes
+  `staleReconciled` (whether regeneration has checked `_hunch_stale` for the active model;
+  `admin_init` schedules a rebuild for older published catalogs that lack it). When either count
+  is non-zero, an admin notice on the Dashboard and indexed post-type list screens (for
+  `manage_options`, backed by a 5-minute transient cleared on writes) links to Settings → Hunch.
+  "Build index" and `wp hunch pending` recompute input hashes and list such posts as pending.
 - **The browser sends the model's full output: 768 float32 values, little-endian, base64**
   (4 KB), stored as post meta with the hash and the model key. The site truncates
   (Matryoshka), renormalizes and quantizes when it writes the shards. Like the CLI's cache, this
@@ -69,11 +90,12 @@ policy to static plugin assets such as `assets/embed-worker.js` (or disallow wor
   key and the space, so switching makes every stored vector stale: the files publish only
   vectors of the current variant, and **Build index** re-embeds. Mixing variants in one catalog
   is never allowed.
-- **The post's text never leaves the site.** It goes from the site to the editor's own browser
-  over the REST API. The model's weights come from the Hugging Face Hub and Transformers.js from
-  jsDelivr. Neither request carries post text. Both URLs can be self-hosted (a setting and a
-  filter for Transformers.js; the settings field for its URL was dropped after 0.1.0: the
-  filter is enough for the few sites that self-host it).
+- **The post's text stays with the site's own operator.** It goes from the site to the editor's
+  own browser over the REST API, or (with `hunch wp-sync` and `wp hunch`) to the machine running
+  the CLI. The model's weights come from the Hugging Face Hub and Transformers.js from jsDelivr;
+  inference runs locally and neither request carries post text. Both URLs can be self-hosted (a
+  setting and a filter for Transformers.js; the settings field for its URL was dropped after
+  0.1.0: the filter is enough for the few sites that self-host it).
 
 ### 2. PHP writes the files, byte for byte as the CLI does
 
@@ -99,16 +121,19 @@ manifest names. These classes don't need WordPress.
 - **Item ids are post GUIDs**, the RSS feed's `guid`. A site that built its catalog with the CLI
   from its feed keeps its visitors' signals when it switches to the plugin, and the other way
   round.
-- **Regeneration is debounced:** publishing, updating, trashing or unpublishing a post, storing a
-  vector, changing the settings and (with comment priors) a comment count all schedule one
-  WP-Cron event 30 seconds later, unless one is due within a minute. "Build index" writes
-  immediately.
+- **Regeneration is debounced:** publishing, updating, trashing, unpublishing or permanently
+  deleting a post (`deleted_post`, e.g. `wp post delete --force` or `DELETE ?force=true`), storing
+  a vector, saving the settings for the first time or changing them (`add_option_hunch_settings`
+  and `update_option_hunch_settings`) and (with comment priors) a comment count all schedule one
+  WP-Cron event 30 seconds later, unless one is due within a minute. "Build index",
+  `wp hunch regenerate` and `POST /hunch/v1/regenerate` write immediately.
 - **One run at a time.** The lock is a row in the options table, inserted atomically with
   `INSERT IGNORE` (as WordPress's own upgrader lock) and holding a random token and an expiry.
   A run that died (a fatal error, a timeout) leaves a lock that the next run takes over after 10
   minutes, with a compare-and-swap on its old value, and a run releases only its own lock. A run
-  that finds the lock taken schedules itself again. A scheduled run whose write fails is retried
-  three times, 2, 4 and 8 minutes apart; the error is kept in the state for the settings screen.
+  that finds the lock taken schedules itself again. A scheduled or immediate run whose write fails
+  is retried three times, 2, 4 and 8 minutes apart (an immediate run starts a fresh retry cycle);
+  the error is kept in the state for the settings screen.
 - **Files are replaced atomically:** every shard and the manifest are written to a `.tmp` file
   and renamed into place, so a web server never serves a half-written file.
 - **An empty catalog** (every post unpublished) deletes the manifest at once, so pages stop
@@ -132,6 +157,10 @@ manifest names. These classes don't need WordPress.
   inside `<hunch-for-you>`. Indexed posts get an `<hunch-page>` in the footer to record the
   view. Each slot has a fixed height and the title is clamped to two lines, so re-ranking moves
   nothing. Before the first build, the lists render without the component and stay as they are.
+  Related posts also skip `<hunch-related>` when the current post has no vector for the active
+  model (so visitors don't fetch every shard looking for it), and `<hunch-related>` itself keeps
+  the fallback slots whenever `related()` returns no items (for example, during the 30-second
+  delay before WP-Cron writes a newly embedded post).
 - **The personalization controls block** mirrors the demo's "Your data": the consent checkbox
   (when the visitor decides), pause/resume, export (a JSON download) and forget. Unchecking
   consent forgets. Forget is shown even when personalization is off or there is no index yet,
@@ -224,7 +253,8 @@ standards, PHP 7.4 compatibility).
 - A WordPress site gets related posts and "for you" with no Node, no CI and no model on its
   server. The cost is that someone with an editor's account has to open wp-admin in a browser
   that can download the model once (about 300 MB) and run it (a few hundred milliseconds per
-  post on a laptop). Posts published by other means wait until the next "Build index".
+  post on a laptop). Posts published by other means wait until the next "Build index",
+  `hunch wp-sync` or `wp hunch` + `hunch embed` run.
 - Vectors from the editor's browser (WASM) and from the CLI (Node, CPU) are not bit-identical,
   but they are the same model in the same space: the differences are floating-point noise, and
   the site may mix them.

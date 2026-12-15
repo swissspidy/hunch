@@ -44,7 +44,7 @@ The plugin asks before every read or write. Related posts use no visitor data an
 
 1. Upload the plugin and activate it.
 2. Go to Settings → Hunch and click **Build index**. Keep the tab open: your browser downloads the model once (about 300 MB, or 195 MB with the experimental q4 weights; then cached) and embeds every published post. You can stop and continue later.
-3. From then on, publishing in the block editor embeds the post in your browser. Posts published another way (the classic editor, the REST API, an import) are embedded the next time you click **Build index**.
+3. From then on, publishing in the block editor embeds the post in your browser. Posts published or edited another way (the classic editor, WP-CLI, the REST API, an import, a scheduled post) keep the fallback list or their previous vector until they are embedded: administrators see a notice on the Dashboard and post list linking to **Build index**, or you can embed them from the command line (see the FAQ).
 
 The manifest should be served with a short cache lifetime and the shards with a long one. On Apache, the plugin writes an `.htaccess` file for this. On nginx:
 
@@ -58,6 +58,21 @@ The manifest should be served with a short cache lifetime and the shards with a 
 = Does my server send anything anywhere? =
 
 No post text or visitor data leaves your site. On the front end, PHP makes no external requests; in wp-admin, nightly builds downloaded from GitHub Pages check `https://swissspidy.github.io/hunch/wordpress/update.json` for newer builds (local builds and git checkouts do not). When you embed posts in wp-admin, your browser loads Transformers.js (from jsDelivr by default; the `hunch_transformers_url` filter points it at a copy you host yourself) and the model's weights from the Hugging Face Hub. Those requests carry no post text.
+
+= How do I update the index from WP-CLI or the REST API? =
+
+PHP does not run EmbeddingGemma, so embedding runs in Node.js (24+) on your own machine or in CI with `@swissspidy/hunch` and `@huggingface/transformers` installed; your WordPress server stays PHP-only.
+
+With WP-CLI, the plugin adds `wp hunch status`, `pending`, `input <id>`, `import [<file>] [--regenerate]` and `regenerate`. Pipe inputs through `hunch embed` (locally or over SSH):
+
+    wp hunch pending --all --format=json | npx hunch embed | wp hunch import - --regenerate
+    wp hunch input 42 | npx hunch embed | wp hunch import - --regenerate
+
+Over the REST API, use a WordPress Application Password (HTTPS, or `http://localhost` for local sites):
+
+    HUNCH_WP_USER=you HUNCH_WP_PASSWORD=xxxx npx hunch wp-sync --site https://example.com
+
+Pass `--post <id>` to sync specific posts (and `--no-regenerate` if the user lacks `manage_options`). Unpublishing, trashing or force-deleting a post needs no embedding; Hunch schedules a rebuild in 30 seconds, or run `wp hunch regenerate` to write the files right away.
 
 = Can I see whether visitors click the recommendations? =
 

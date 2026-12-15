@@ -38,11 +38,7 @@ export class EmbeddingCache {
 
   /** The cache key of an input (already prompted): a SHA-256 of the model and the input. */
   key(input: string): string {
-    return createHash('sha256')
-      .update(
-        `${this.model.id}\0${this.model.revision}\0${this.model.dtype ?? ''}${this.model.file ? `/${this.model.file}` : ''}\0${input}`,
-      )
-      .digest('hex');
+    return inputHash(this.model, input);
   }
 
   /** The cached vector for `key`, if any; marks the entry as used by this build. */
@@ -105,6 +101,18 @@ export class EmbeddingCache {
       this.entries.set(key, v);
     }
   }
+}
+
+/** SHA-256 of a model's identity and an already-prompted input (matches `Hunch_Format::input_hash`). */
+export function inputHash(
+  model: Pick<ModelInfo, 'id' | 'revision' | 'dtype' | 'file'>,
+  input: string,
+): string {
+  return createHash('sha256')
+    .update(
+      `${model.id}\0${model.revision}\0${model.dtype ?? ''}${model.file ? `/${model.file}` : ''}\0${input}`,
+    )
+    .digest('hex');
 }
 
 function slug(text: string): string {

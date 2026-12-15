@@ -2,7 +2,8 @@ import type { Hunch, Recommendation } from '../client/index.ts';
 import { SlotsElement } from './slots.ts';
 
 /**
- * `<hunch-related>`: related items in server-rendered slots. Uses no visitor data.
+ * `<hunch-related>`: related items in server-rendered slots. Uses no visitor data. When the item
+ * is not in the catalog yet, or has no related items, the server-rendered fallback stays.
  *
  * ```html
  * <hunch-related manifest="/hunch/manifest.json" item="post-42" section="science">
@@ -21,14 +22,17 @@ export class HunchRelatedElement extends SlotsElement {
     return ['item', 'manifest', 'sections', 'diversity'];
   }
 
-  protected async recommend(hunch: Hunch, n: number): Promise<Recommendation[]> {
+  protected async recommend(hunch: Hunch, n: number): Promise<Recommendation[] | null> {
     const item = this.getAttribute('item');
     if (!item) throw new Error('<hunch-related> needs an item');
-    return hunch.related(item, {
+    const recommendations = await hunch.related(item, {
       n,
       sectionHint: this.getAttribute('section') ?? undefined,
       sections: this.getAttribute('sections') === 'same' ? 'same' : this.list('sections'),
       diversity: this.number('diversity'),
     });
+    // No results (for example, a newly published post not in the manifest yet): keep the fallback
+    // instead of hiding every slot.
+    return recommendations.length ? recommendations : null;
   }
 }

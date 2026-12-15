@@ -42,4 +42,9 @@ Hunch_Admin::init();
 Hunch_Front::init();
 Hunch_Updater::init();
 
+if ( defined( 'WP_CLI' ) && WP_CLI ) {
+	require_once __DIR__ . '/includes/class-hunch-cli.php';
+	WP_CLI::add_command( 'hunch', 'Hunch_CLI' );
+}
+
 register_deactivation_hook( __FILE__, array( 'Hunch_Catalog', 'deactivate' ) );

@@ -11,12 +11,15 @@ import { transformersProvider } from './providers/transformers.ts';
 import type { EmbeddingProvider } from './providers/types.ts';
 import { loadSource, type SourceKind } from './sources/index.ts';
 import type { CatalogItem } from './types.ts';
+import { embedJson, syncWordPress } from './wordpress.ts';
 
 const HELP = `Usage: hunch <command> [options]
 
 Commands:
   build     Embed a catalog and write manifest.json and vector shards
   inspect   Summarize a manifest (a file or URL)
+  embed     Embed prompted WordPress post inputs (JSON) to base64 float32 vectors
+  wp-sync   Embed pending posts on a WordPress site via its hunch/v1 REST API
 
 hunch build --source <file|url> [--source …] --out <dir> [options]
   --source <file|url>     JSON, RSS/Atom, sitemap, or a loader module (.js/.mjs/.ts)
@@ -35,6 +38,22 @@ hunch build --source <file|url> [--source …] --out <dir> [options]
   --cache-dir <dir>       Embedding cache (default: .hunch-cache)
   --no-cache              Embed everything, keep nothing
   --quiet                 Print nothing but errors
+
+hunch embed [--input <file|->] [provider options] [--quiet]
+  Reads JSON from stdin (or --input), writes [{ id, hash, vector }, …] to stdout.
+  Pipe from \`wp hunch pending --all --format=json\` or \`wp hunch input <id>\` into
+  \`wp hunch import - --regenerate\`.
+
+hunch wp-sync --site <url> [options]
+  --site <url>            WordPress site URL (HTTPS, or http://localhost for local sites)
+  --post <id>             Sync only this post ID (repeatable; needs edit_post)
+  --user <name>           WordPress username (or HUNCH_WP_USER); password in HUNCH_WP_PASSWORD
+  --batch-size <n>        Posts per batch, 1–50 (default 8)
+  --no-regenerate         Leave rebuilding the files to WP-Cron (for users without manage_options)
+  --provider <name|file>  transformers (default) | hash | a provider module
+  --model, --revision, --dtype, --native-dims
+                          Must match the site's active model (detected automatically)
+  --quiet                 Print nothing but errors
 `;
 
 export async function main(argv: string[]): Promise<number> {
@@ -46,6 +65,12 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       case 'inspect':
         await inspectCommand(rest);
+        return 0;
+      case 'embed':
+        await embedCommand(rest);
+        return 0;
+      case 'wp-sync':
+        await wpSyncCommand(rest);
         return 0;
       case '--version':
       case '-v': {
@@ -192,6 +217,92 @@ async function inspectCommand(argv: string[]): Promise<void> {
   }
   const total = manifest.shards.reduce((sum, s) => sum + s.bytes, 0);
   console.log(`total       ${kb(total)}`);
+}
+
+async function embedCommand(argv: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    options: {
+      input: { type: 'string' },
+      provider: { type: 'string', default: 'transformers' },
+      model: { type: 'string' },
+      revision: { type: 'string' },
+      dtype: { type: 'string' },
+      'native-dims': { type: 'string' },
+      quiet: { type: 'boolean', default: false },
+    },
+  });
+  let raw: string;
+  if (values.input && values.input !== '-') {
+    raw = await readFile(values.input, 'utf8');
+  } else {
+    if (!values.input && process.stdin.isTTY) {
+      throw new Error('embed reads JSON from stdin or --input <file>');
+    }
+    raw = await readStdin();
+  }
+  const log = values.quiet ? () => {} : (message: string) => console.error(message);
+  const vectors = await embedJson(raw, {
+    provider: values.provider,
+    overrides: {
+      model: values.model,
+      revision: values.revision,
+      dtype: values.dtype,
+      nativeDims: int(values['native-dims'], '--native-dims'),
+    },
+    resolveProvider,
+    log,
+  });
+  console.log(JSON.stringify(vectors));
+}
+
+async function wpSyncCommand(argv: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    options: {
+      site: { type: 'string' },
+      post: { type: 'string', multiple: true },
+      user: { type: 'string' },
+      'batch-size': { type: 'string' },
+      'no-regenerate': { type: 'boolean', default: false },
+      provider: { type: 'string', default: 'transformers' },
+      model: { type: 'string' },
+      revision: { type: 'string' },
+      dtype: { type: 'string' },
+      'native-dims': { type: 'string' },
+      quiet: { type: 'boolean', default: false },
+    },
+  });
+  if (!values.site) throw new Error('wp-sync needs --site <url>');
+  const postIds = (values.post ?? []).map((id) => int(id, '--post')!);
+  const log = values.quiet ? () => {} : (message: string) => console.error(message);
+  await syncWordPress({
+    site: values.site,
+    user: values.user ?? process.env.HUNCH_WP_USER ?? '',
+    password: process.env.HUNCH_WP_PASSWORD ?? '',
+    postIds,
+    batchSize: int(values['batch-size'], '--batch-size') ?? 8,
+    regenerate: !values['no-regenerate'],
+    provider: values.provider,
+    overrides: {
+      model: values.model,
+      revision: values.revision,
+      dtype: values.dtype,
+      nativeDims: int(values['native-dims'], '--native-dims'),
+    },
+    resolveProvider,
+    log,
+  });
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 function int(value: string | undefined, flag: string): number | undefined {
