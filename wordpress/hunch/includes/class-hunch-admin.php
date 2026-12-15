@@ -16,6 +16,11 @@ final class Hunch_Admin {
 	const PAGE = 'hunch';
 
 	/**
+	 * Where wp-admin loads Transformers.js from (the `hunch_transformers_url` filter changes it).
+	 */
+	const TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
+
+	/**
 	 * Hooks.
 	 */
 	public static function init() {
@@ -96,7 +101,7 @@ final class Hunch_Admin {
 					 *
 					 * @param string $url The module's URL.
 					 */
-					'transformersUrl' => apply_filters( 'hunch_transformers_url', Hunch_Settings::get( 'transformers_url' ) ),
+					'transformersUrl' => apply_filters( 'hunch_transformers_url', self::TRANSFORMERS_URL ),
 					'workerUrl'       => add_query_arg( 'ver', HUNCH_VERSION, plugins_url( 'assets/embed-worker.js', HUNCH_FILE ) ),
 				)
 			) . ';',
@@ -116,7 +121,8 @@ final class Hunch_Admin {
 	}
 
 	/**
-	 * The settings and "Build index" screen.
+	 * The settings and "Build index" screen. Its inline style keeps `hidden` working on the
+	 * Stop button, which wp-admin's `.button` would show.
 	 */
 	public static function render_page() {
 		if ( ! current_user_can( 'manage_options' ) ) {
@@ -130,6 +136,7 @@ final class Hunch_Admin {
 		unset( $types['attachment'] );
 		?>
 		<div class="wrap">
+			<style>#hunch-index [hidden] { display: none; }</style>
 			<h1><?php esc_html_e( 'Hunch', 'hunch' ); ?></h1>
 
 			<h2><?php esc_html_e( 'Index', 'hunch' ); ?></h2>
@@ -173,6 +180,9 @@ final class Hunch_Admin {
 			<form method="post" action="options.php">
 				<?php settings_fields( 'hunch' ); ?>
 				<h2><?php esc_html_e( 'Catalog', 'hunch' ); ?></h2>
+				<?php if ( Hunch_Catalog::languages() ) : ?>
+					<p><?php esc_html_e( 'Polylang is active: each language has its own index, and the lists only show posts in the language of the page.', 'hunch' ); ?></p>
+				<?php endif; ?>
 				<table class="form-table" role="presentation">
 					<tr>
 						<th scope="row"><?php esc_html_e( 'Post types', 'hunch' ); ?></th>
@@ -201,41 +211,22 @@ final class Hunch_Admin {
 						),
 						$s
 					);
-					self::select(
-						'dims',
-						__( 'Dimensions', 'hunch' ),
-						array(
-							'128' => __( '128 (smaller files)', 'hunch' ),
-							'256' => __( '256 (default)', 'hunch' ),
-							'512' => '512',
-							'768' => '768',
-						),
-						$s
-					);
-					self::select(
-						'quantization',
-						__( 'Quantization', 'hunch' ),
-						array(
-							'int8'    => __( 'int8 (default)', 'hunch' ),
-							'float32' => 'float32',
-						),
-						$s
-					);
-					self::select(
-						'weights',
-						__( 'Model weights', 'hunch' ),
-						array(
-							'q8' => __( 'q8 (default, about 300 MB)', 'hunch' ),
-							'q4' => __( 'q4 (experimental, about 195 MB)', 'hunch' ),
-						),
-						$s,
-						__( 'The model the browser downloads to embed posts. Changing it makes every vector stale: click Build index right after saving. Until it finishes, the lists show your newest posts.', 'hunch' )
-					);
 					?>
+				</table>
+
+				<h2><?php esc_html_e( 'Related posts', 'hunch' ); ?></h2>
+				<table class="form-table" role="presentation">
 					<tr>
-						<th scope="row"><label for="hunch-transformers"><?php esc_html_e( 'Transformers.js URL', 'hunch' ); ?></label></th>
-						<td><input type="url" class="large-text code" id="hunch-transformers" name="<?php echo esc_attr( $name ); ?>[transformers_url]" value="<?php echo esc_attr( $s['transformers_url'] ); ?>">
-						<p class="description"><?php esc_html_e( 'Loaded in wp-admin only, to embed posts.', 'hunch' ); ?></p></td>
+						<th scope="row"><?php esc_html_e( 'After the content', 'hunch' ); ?></th>
+						<td><label><input type="checkbox" name="<?php echo esc_attr( $name ); ?>[related_auto]" value="1" <?php checked( $s['related_auto'] ); ?>> <?php esc_html_e( 'Show related posts after each post (or place the Related posts block yourself)', 'hunch' ); ?></label></td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="hunch-count"><?php esc_html_e( 'Number of posts', 'hunch' ); ?></label></th>
+						<td><input type="number" min="1" max="12" id="hunch-count" name="<?php echo esc_attr( $name ); ?>[related_count]" value="<?php echo esc_attr( (string) $s['related_count'] ); ?>"></td>
+					</tr>
+					<tr data-hunch-show="sections:category">
+						<th scope="row"><?php esc_html_e( 'Category', 'hunch' ); ?></th>
+						<td><label><input type="checkbox" name="<?php echo esc_attr( $name ); ?>[related_same]" value="1" <?php checked( $s['related_same'] ); ?>> <?php esc_html_e( 'Only posts from the post\'s own primary category', 'hunch' ); ?></label></td>
 					</tr>
 				</table>
 
@@ -260,33 +251,56 @@ final class Hunch_Admin {
 						$s
 					);
 					?>
-					<tr>
+					<tr data-hunch-show="consent:cookie">
 						<th scope="row"><label for="hunch-cookie"><?php esc_html_e( 'Consent cookie', 'hunch' ); ?></label></th>
 						<td><input type="text" class="regular-text code" id="hunch-cookie" name="<?php echo esc_attr( $name ); ?>[consent_cookie]" value="<?php echo esc_attr( $s['consent_cookie'] ); ?>">
 						<p class="description"><?php esc_html_e( 'name=value: personalization is on while this cookie has this value.', 'hunch' ); ?></p></td>
 					</tr>
-					<tr>
+					<tr data-hunch-show="consent:function">
 						<th scope="row"><label for="hunch-function"><?php esc_html_e( 'Consent function', 'hunch' ); ?></label></th>
 						<td><input type="text" class="regular-text code" id="hunch-function" name="<?php echo esc_attr( $name ); ?>[consent_function]" value="<?php echo esc_attr( $s['consent_function'] ); ?>">
 						<p class="description"><?php esc_html_e( 'A global function returning true (or a promise of true) when the visitor agreed. It is asked before every read or write.', 'hunch' ); ?></p></td>
 					</tr>
 				</table>
 
-				<h2><?php esc_html_e( 'Related posts', 'hunch' ); ?></h2>
-				<table class="form-table" role="presentation">
-					<tr>
-						<th scope="row"><?php esc_html_e( 'After the content', 'hunch' ); ?></th>
-						<td><label><input type="checkbox" name="<?php echo esc_attr( $name ); ?>[related_auto]" value="1" <?php checked( $s['related_auto'] ); ?>> <?php esc_html_e( 'Show related posts after each post (or place the Related posts block yourself)', 'hunch' ); ?></label></td>
-					</tr>
-					<tr>
-						<th scope="row"><label for="hunch-count"><?php esc_html_e( 'Number of posts', 'hunch' ); ?></label></th>
-						<td><input type="number" min="1" max="12" id="hunch-count" name="<?php echo esc_attr( $name ); ?>[related_count]" value="<?php echo esc_attr( (string) $s['related_count'] ); ?>"></td>
-					</tr>
-					<tr>
-						<th scope="row"><?php esc_html_e( 'Sections', 'hunch' ); ?></th>
-						<td><label><input type="checkbox" name="<?php echo esc_attr( $name ); ?>[related_same]" value="1" <?php checked( $s['related_same'] ); ?>> <?php esc_html_e( 'Only from the post\'s own section', 'hunch' ); ?></label></td>
-					</tr>
-				</table>
+				<details>
+					<summary><?php esc_html_e( 'Advanced', 'hunch' ); ?></summary>
+					<p><?php esc_html_e( 'The defaults suit most sites.', 'hunch' ); ?></p>
+					<table class="form-table" role="presentation">
+						<?php
+						self::select(
+							'dims',
+							__( 'Dimensions', 'hunch' ),
+							array(
+								'128' => __( '128 (smaller files)', 'hunch' ),
+								'256' => __( '256 (default)', 'hunch' ),
+								'512' => '512',
+								'768' => '768',
+							),
+							$s
+						);
+						self::select(
+							'quantization',
+							__( 'Quantization', 'hunch' ),
+							array(
+								'int8'    => __( 'int8 (default)', 'hunch' ),
+								'float32' => 'float32',
+							),
+							$s
+						);
+						self::select(
+							'weights',
+							__( 'Model weights', 'hunch' ),
+							array(
+								'q8' => __( 'q8 (default, about 300 MB)', 'hunch' ),
+								'q4' => __( 'q4 (experimental, about 195 MB)', 'hunch' ),
+							),
+							$s,
+							__( 'The model the browser downloads to embed posts. Changing it makes every vector stale: click Build index right after saving. Until it finishes, the lists show your newest posts.', 'hunch' )
+						);
+						?>
+					</table>
+				</details>
 				<?php submit_button(); ?>
 			</form>
 		</div>

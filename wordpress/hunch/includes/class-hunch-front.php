@@ -179,6 +179,7 @@ final class Hunch_Front {
 	public static function render_for_you_block( $attributes ) {
 		$count      = max( 1, min( 12, empty( $attributes['count'] ) ? 4 : (int) $attributes['count'] ) );
 		$heading    = empty( $attributes['heading'] ) ? __( 'For you', 'hunch' ) : (string) $attributes['heading'];
+		$language   = Hunch_Catalog::current_language();
 		$fallback   = get_posts(
 			array(
 				'post_type'           => (array) Hunch_Settings::get( 'post_types' ),
@@ -186,9 +187,9 @@ final class Hunch_Front {
 				'has_password'        => false,
 				'posts_per_page'      => $count,
 				'ignore_sticky_posts' => true,
-			)
+			) + Hunch_Catalog::language_query( $language )
 		);
-		$manifest   = 'off' === Hunch_Settings::get( 'consent' ) ? null : Hunch_Catalog::manifest_url();
+		$manifest   = 'off' === Hunch_Settings::get( 'consent' ) ? null : Hunch_Catalog::manifest_url( $language );
 		$attributes = null;
 		if ( $manifest ) {
 			$attributes = array(
@@ -208,8 +209,9 @@ final class Hunch_Front {
 	 * @return string
 	 */
 	public static function render_controls_block() {
-		$consent  = Hunch_Settings::get( 'consent' );
-		$manifest = 'off' === $consent ? null : Hunch_Catalog::manifest_url();
+		$consent = Hunch_Settings::get( 'consent' );
+		// Any language's catalog will do: the visitor's signals are shared by all of them.
+		$manifest = 'off' === $consent ? null : Hunch_Catalog::any_manifest_url();
 		wp_enqueue_script( 'hunch-controls' );
 		wp_enqueue_style( 'hunch' );
 		ob_start();
@@ -254,7 +256,7 @@ final class Hunch_Front {
 			return;
 		}
 		$post     = get_queried_object();
-		$manifest = Hunch_Catalog::manifest_url();
+		$manifest = $post instanceof WP_Post ? Hunch_Catalog::manifest_url( Hunch_Catalog::post_language( $post ) ) : null;
 		if ( ! $post instanceof WP_Post || ! $manifest || ! Hunch_Catalog::is_indexed( $post ) ) {
 			return;
 		}
@@ -264,7 +266,8 @@ final class Hunch_Front {
 
 	/**
 	 * Related posts: the newest posts of the same section as the fallback, re-ranked by
-	 * similarity in the browser.
+	 * similarity in the browser. With Polylang, both come from the post's language only: its
+	 * catalog holds no other language, so none of the post's translations either.
 	 *
 	 * @param WP_Post $post    The post.
 	 * @param int     $count   Slots.
@@ -275,6 +278,9 @@ final class Hunch_Front {
 	private static function related( WP_Post $post, $count, $heading, $block ) {
 		$count    = max( 1, min( 12, $count ) );
 		$types    = (array) Hunch_Settings::get( 'post_types' );
+		$language = Hunch_Catalog::post_language( $post );
+		// A post of an untranslated type is in every language's catalog: its page's language.
+		$language = null === $language ? Hunch_Catalog::current_language() : $language;
 		$query    = array(
 			'post_type'           => $types,
 			'post_status'         => 'publish',
@@ -282,19 +288,20 @@ final class Hunch_Front {
 			'posts_per_page'      => $count,
 			'post__not_in'        => array( $post->ID ),
 			'ignore_sticky_posts' => true,
-		);
+		) + Hunch_Catalog::language_query( $language );
 		$section  = Hunch_Catalog::section( $post );
 		$category = 'category' === Hunch_Settings::get( 'sections' ) && $section ? get_cat_ID( $section ) : 0;
 		$fallback = $category ? get_posts( $query + array( 'cat' => $category ) ) : array();
 		// With "same section only", the browser shows nothing from other sections, so neither does
 		// the fallback.
-		$same = (bool) Hunch_Settings::get( 'related_same' );
+		// The option only applies to category sections (the settings screen hides it otherwise).
+		$same = Hunch_Settings::get( 'related_same' ) && 'category' === Hunch_Settings::get( 'sections' );
 		if ( count( $fallback ) < $count && ! ( $same && $category ) ) {
 			$query['post__not_in']   = array_merge( array( $post->ID ), wp_list_pluck( $fallback, 'ID' ) );
 			$query['posts_per_page'] = $count - count( $fallback );
 			$fallback                = array_merge( $fallback, get_posts( $query ) );
 		}
-		$manifest   = Hunch_Catalog::manifest_url();
+		$manifest   = Hunch_Catalog::manifest_url( $language );
 		$attributes = null;
 		if ( $manifest ) {
 			$attributes = array(

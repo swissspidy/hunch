@@ -39,6 +39,7 @@ final class Hunch_Catalog {
 		add_action( 'transition_post_status', array( __CLASS__, 'on_transition' ), 10, 3 );
 		add_action( 'wp_update_comment_count', array( __CLASS__, 'on_comment_count' ) );
 		add_action( 'update_option_' . Hunch_Settings::OPTION, array( __CLASS__, 'schedule' ) );
+		add_action( 'admin_init', array( __CLASS__, 'check_languages' ) );
 	}
 
 	/**
@@ -89,6 +90,67 @@ final class Hunch_Catalog {
 			&& 'publish' === $post->post_status
 			&& '' === $post->post_password
 			&& in_array( $post->post_type, (array) Hunch_Settings::get( 'post_types' ), true );
+	}
+
+	/**
+	 * The languages with their own catalog: Polylang's language slugs, or none (one catalog for
+	 * the whole site) without Polylang.
+	 *
+	 * @return string[]
+	 */
+	public static function languages() {
+		if ( ! function_exists( 'pll_languages_list' ) ) {
+			return array();
+		}
+		$slugs = array_map( 'sanitize_key', (array) pll_languages_list( array( 'fields' => 'slug' ) ) );
+		return array_values( array_unique( array_filter( $slugs ) ) );
+	}
+
+	/**
+	 * A post's language, as a catalog key: its Polylang language (the default language when it
+	 * has none yet), or null when it is in every language's catalog (no Polylang, or a post type
+	 * Polylang doesn't translate).
+	 *
+	 * @param WP_Post $post The post.
+	 * @return string|null
+	 */
+	public static function post_language( WP_Post $post ) {
+		if ( ! self::languages() || ! function_exists( 'pll_get_post_language' )
+			|| ( function_exists( 'pll_is_translated_post_type' ) && ! pll_is_translated_post_type( $post->post_type ) ) ) {
+			return null;
+		}
+		$language = pll_get_post_language( $post->ID, 'slug' );
+		if ( ! $language && function_exists( 'pll_default_language' ) ) {
+			$language = pll_default_language( 'slug' );
+		}
+		return $language ? sanitize_key( $language ) : null;
+	}
+
+	/**
+	 * The language of the page being rendered, as a catalog key: Polylang's current language
+	 * (the default one where there is none, as in the block editor), or null without Polylang.
+	 *
+	 * @return string|null
+	 */
+	public static function current_language() {
+		if ( ! self::languages() ) {
+			return null;
+		}
+		$language = function_exists( 'pll_current_language' ) ? pll_current_language( 'slug' ) : false;
+		if ( ! $language && function_exists( 'pll_default_language' ) ) {
+			$language = pll_default_language( 'slug' );
+		}
+		return $language ? sanitize_key( $language ) : null;
+	}
+
+	/**
+	 * Query arguments that keep a fallback list in one language (none without Polylang).
+	 *
+	 * @param string|null $language A catalog key, from `post_language()` or `current_language()`.
+	 * @return array
+	 */
+	public static function language_query( $language ) {
+		return null === $language ? array() : array( 'lang' => $language );
 	}
 
 	/**
@@ -235,6 +297,8 @@ final class Hunch_Catalog {
 			'fields'         => 'ids',
 			'posts_per_page' => 1,
 			'no_found_rows'  => false,
+			// Every language: Polylang filters queries by language unless told otherwise.
+			'lang'           => '',
 		);
 		$total    = new WP_Query( $common );
 		$embedded = new WP_Query(
@@ -290,30 +354,50 @@ final class Hunch_Catalog {
 	}
 
 	/**
-	 * The directory and URL of the published files.
+	 * The directory and URL of the published files: `uploads/hunch/`, and with Polylang one
+	 * directory in it per language, such as `uploads/hunch/de/`.
 	 *
+	 * @param string $language A catalog key, or '' for the site's single catalog.
 	 * @return array{dir: string, url: string}
 	 */
-	public static function location() {
+	public static function location( $language = '' ) {
 		$uploads = wp_upload_dir( null, false );
+		$path    = '/hunch' . ( '' === $language ? '' : '/' . $language );
 		return array(
-			'dir' => $uploads['basedir'] . '/hunch',
-			'url' => set_url_scheme( $uploads['baseurl'] . '/hunch' ),
+			'dir' => $uploads['basedir'] . $path,
+			'url' => set_url_scheme( $uploads['baseurl'] . $path ),
 		);
 	}
 
 	/**
-	 * The manifest's URL with its version (so caches in front of it see a new URL after a
-	 * rebuild), or null before the first build.
+	 * A manifest of the site, for what works on any catalog (the visitor's signals are shared by
+	 * all of them): the current language's, else the first language's that has one.
 	 *
 	 * @return string|null
 	 */
-	public static function manifest_url() {
-		$state = get_option( self::STATE, array() );
-		if ( empty( $state['version'] ) ) {
+	public static function any_manifest_url() {
+		$url = self::manifest_url();
+		foreach ( self::languages() as $language ) {
+			$url = $url ? $url : self::manifest_url( $language );
+		}
+		return $url;
+	}
+
+	/**
+	 * The manifest's URL with its version (so caches in front of it see a new URL after a
+	 * rebuild), or null before the first build. With Polylang, the manifest of a language.
+	 *
+	 * @param string|null $language A catalog key; the current page's language when null.
+	 * @return string|null
+	 */
+	public static function manifest_url( $language = null ) {
+		$key      = self::languages() ? (string) ( null === $language ? self::current_language() : $language ) : '';
+		$catalogs = self::saved_catalogs();
+		$version  = isset( $catalogs[ $key ] ) ? $catalogs[ $key ] : null;
+		if ( empty( $version ) ) {
 			return null;
 		}
-		return self::location()['url'] . '/manifest.json?v=' . rawurlencode( $state['version'] );
+		return self::location( $key )['url'] . '/manifest.json?v=' . rawurlencode( (string) $version );
 	}
 
 	/**
@@ -481,13 +565,18 @@ final class Hunch_Catalog {
 	}
 
 	/**
-	 * The regeneration itself.
+	 * The regeneration itself: one catalog for the site, or with Polylang one per language
+	 * (posts of untranslated types are in each).
 	 *
 	 * @return array
+	 * @throws Exception When a catalog cannot be written (see Hunch_Writer::write()).
 	 */
 	private static function write() {
 		$settings  = Hunch_Settings::get();
 		$model_key = self::model_key();
+		$languages = self::languages();
+		$keys      = $languages ? $languages : array( '' );
+		$groups    = array_fill_keys( $keys, array() );
 		$items     = array();
 		$rows      = array();
 		$pending   = 0;
@@ -507,6 +596,8 @@ final class Hunch_Catalog {
 					'no_found_rows'          => true,
 					'ignore_sticky_posts'    => true,
 					'suppress_filters'       => true,
+					// Every language: Polylang filters queries by language unless told otherwise.
+					'lang'                   => '',
 					'update_post_meta_cache' => true,
 					'update_post_term_cache' => true,
 				)
@@ -525,51 +616,169 @@ final class Hunch_Catalog {
 					++$pending;
 					continue;
 				}
-				$items[] = self::item( $post );
-				$rows[]  = Hunch_Shard::row( array_values( unpack( 'g*', $bytes ) ), (int) $settings['dims'], $settings['quantization'] );
-			}
+				$index    = count( $items );
+				$items[]  = self::item( $post );
+				$rows[]   = Hunch_Shard::row( array_values( unpack( 'g*', $bytes ) ), (int) $settings['dims'], $settings['quantization'] );
+				$language = $languages ? self::post_language( $post ) : '';
+				foreach ( ( null === $language ? $keys : array( $language ) ) as $key ) {
+					// A language Polylang no longer lists has no catalog.
+					if ( isset( $groups[ $key ] ) ) {
+						$groups[ $key ][] = $index;
+					}
+				}
+			}//end foreach
 			wp_cache_flush_runtime();
 		}//end for
 
-		$location = self::location();
-		$state    = array(
+		$state = array(
 			'version'     => null,
-			'count'       => 0,
+			'count'       => count( $items ),
 			'pending'     => $pending,
 			'generatedAt' => Hunch_Format::iso_time( time() ),
+			'catalogs'    => array(),
+			'languages'   => $keys,
 		);
-		if ( $items ) {
-			self::prepare_dir( $location['dir'] );
-			$result               = Hunch_Writer::write(
-				array(
-					'items'        => $items,
-					'rows'         => $rows,
-					'dir'          => $location['dir'],
-					'model'        => self::model(),
-					'dims'         => (int) $settings['dims'],
-					'quantization' => $settings['quantization'],
-					'shard_by'     => 'none' === $settings['sections'] ? 'none' : 'section',
-				)
-			);
-			$state['version']     = $result['manifest']['version'];
-			$state['count']       = $result['manifest']['count'];
-			$state['generatedAt'] = $result['manifest']['generatedAt'];
-		} elseif ( is_file( $location['dir'] . '/manifest.json' ) ) {
-			// No catalog: pages stop pointing at the manifest. Its shards stay one more run for
-			// clients and cached pages holding it, as after any rebuild (ADR 0007), and that run
-			// is scheduled now so they don't stay indefinitely.
-			wp_delete_file( $location['dir'] . '/manifest.json' );
-			wp_schedule_single_event( time() + HOUR_IN_SECONDS, self::HOOK );
-		} else {
-			// Still no catalog an hour later: no manifest names the remaining shards.
-			foreach ( (array) glob( $location['dir'] . '/shards/*.hunch' ) as $file ) {
-				if ( is_string( $file ) ) {
-					wp_delete_file( $file );
-				}
+		// Each catalog is written on its own: a failure in one leaves the others (and the clean-up
+		// below) to go ahead, and the saved state names the manifests actually on disk.
+		$saved  = self::saved_catalogs();
+		$empty  = array();
+		$errors = array();
+		foreach ( $groups as $key => $members ) {
+			$location = self::location( $key );
+			if ( ! $members ) {
+				$empty[] = $location['dir'];
+				continue;
 			}
-		}//end if
+			try {
+				self::prepare_dir( self::location()['dir'] );
+				$result                    = Hunch_Writer::write(
+					array(
+						'items'        => array_map(
+							static function ( $i ) use ( $items ) {
+								return $items[ $i ];
+							},
+							$members
+						),
+						'rows'         => array_map(
+							static function ( $i ) use ( $rows ) {
+								return $rows[ $i ];
+							},
+							$members
+						),
+						'dir'          => $location['dir'],
+						'model'        => self::model(),
+						'dims'         => (int) $settings['dims'],
+						'quantization' => $settings['quantization'],
+						'shard_by'     => 'none' === $settings['sections'] ? 'none' : 'section',
+					)
+				);
+				$state['catalogs'][ $key ] = $result['manifest']['version'];
+				$state['generatedAt']      = $result['manifest']['generatedAt'];
+			} catch ( Exception $e ) {
+				$errors[] = $e;
+				// Its previous manifest, if any, is still on disk and still the one to point at.
+				if ( isset( $saved[ $key ] ) ) {
+					$state['catalogs'][ $key ] = $saved[ $key ];
+				}
+			}//end try
+		}//end foreach
+		// Catalogs no longer written: the single one once Polylang is on, a language's once it is
+		// gone, or every language's once Polylang is off.
+		// The root's own `shards/` directory is never a catalog's: it has no manifest, and a
+		// language named `shards` keeps its files in `shards/manifest.json` and `shards/shards/`.
+		$root = self::location()['dir'];
+		if ( $languages ) {
+			$empty[] = $root;
+		}
+		foreach ( self::entries( $root ) as $name ) {
+			if ( is_dir( $root . '/' . $name ) && ! isset( $groups[ $name ] ) ) {
+				$empty[] = $root . '/' . $name;
+			}
+		}
+		foreach ( $empty as $dir ) {
+			self::retire( $dir );
+		}
+		$versions = array_values( $state['catalogs'] );
+		if ( 1 === count( $versions ) && '' === array_key_first( $state['catalogs'] ) ) {
+			$state['version'] = $versions[0];
+		} elseif ( $versions ) {
+			$state['version'] = substr( hash( 'sha256', implode( ',', $versions ) ), 0, 16 );
+		}
+		if ( $errors ) {
+			update_option( self::STATE, $state, false );
+			// regenerate() records the error with this state and schedules the retries.
+			throw $errors[0];
+		}
 		update_option( self::STATE, $state, false );
 		return $state;
+	}
+
+	/**
+	 * The catalogs of the saved state, by key. State written before catalogs were per language
+	 * holds only the site's single catalog's version.
+	 *
+	 * @return array<string, string>
+	 */
+	private static function saved_catalogs() {
+		$state = get_option( self::STATE, array() );
+		if ( ! is_array( $state ) ) {
+			return array();
+		}
+		if ( isset( $state['catalogs'] ) && is_array( $state['catalogs'] ) ) {
+			return $state['catalogs'];
+		}
+		return empty( $state['version'] ) ? array() : array( '' => (string) $state['version'] );
+	}
+
+	/**
+	 * Polylang turned on or off, or a language added or removed: the published catalogs no longer
+	 * match the languages, so a regeneration is scheduled (checked in wp-admin).
+	 */
+	public static function check_languages() {
+		$state = get_option( self::STATE, array() );
+		if ( ! is_array( $state ) || empty( $state['version'] ) ) {
+			return;
+		}
+		$expected = self::languages() ? self::languages() : array( '' );
+		// The languages the last run wrote for (a language without posts has no catalog); state
+		// from before per-language catalogs was written for the single one.
+		$written = isset( $state['languages'] ) && is_array( $state['languages'] ) ? $state['languages'] : array( '' );
+		if ( array_diff( $expected, $written ) || array_diff( $written, $expected ) ) {
+			self::schedule();
+		}
+	}
+
+	/**
+	 * Takes down a catalog that is not written any more (empty, or of a language that is gone).
+	 * Pages stop pointing at its manifest right away; its shards stay one more run for clients
+	 * and cached pages holding it, as after any rebuild (ADR 0007), and that run is scheduled
+	 * now so they don't stay indefinitely. That run removes them.
+	 *
+	 * @param string $dir The catalog's directory.
+	 */
+	private static function retire( $dir ) {
+		if ( is_file( $dir . '/manifest.json' ) ) {
+			wp_delete_file( $dir . '/manifest.json' );
+			wp_schedule_single_event( time() + HOUR_IN_SECONDS, self::HOOK );
+			return;
+		}
+		foreach ( self::entries( $dir . '/shards' ) as $name ) {
+			if ( '.hunch' === substr( $name, -6 ) ) {
+				wp_delete_file( $dir . '/shards/' . $name );
+			}
+		}
+	}
+
+	/**
+	 * The names in a directory, without `.` and `..` (none when it doesn't exist). Not glob():
+	 * the uploads path may hold glob characters, such as `[1]`, and match another directory.
+	 *
+	 * @param string $dir The directory.
+	 * @return string[]
+	 */
+	private static function entries( $dir ) {
+		$names = is_dir( $dir ) ? scandir( $dir ) : false;
+		return is_array( $names ) ? array_values( array_diff( $names, array( '.', '..' ) ) ) : array();
 	}
 
 	/**

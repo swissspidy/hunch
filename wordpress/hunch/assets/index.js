@@ -1,4 +1,24 @@
 /**
+ * Settings → Hunch: rows that only apply to one choice of another setting (`data-hunch-show`,
+ * `setting:value`) are hidden while that setting has another value. Without this script, every
+ * row shows.
+ */
+(function () {
+  'use strict';
+  const rows = document.querySelectorAll('[data-hunch-show]');
+  for (const row of rows) {
+    const [key, value] = row.dataset.hunchShow.split(':');
+    const select = document.getElementById(`hunch-${key}`);
+    if (!select) continue;
+    const update = () => {
+      row.hidden = select.value !== value;
+    };
+    select.addEventListener('change', update);
+    update();
+  }
+})();
+
+/**
  * Settings → Hunch, "Build index": embeds every published post without a current vector, in
  * batches, in this browser, then writes the manifest and shards. Resumable: posts already
  * embedded are skipped, so a stopped or interrupted run continues where it left off.

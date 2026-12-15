@@ -57,11 +57,15 @@ The manifest should be served with a short cache lifetime and the shards with a 
 
 = Does my server send anything anywhere? =
 
-No post text or visitor data leaves your site. On the front end, PHP makes no external requests; in wp-admin, nightly builds downloaded from GitHub Pages check `https://swissspidy.github.io/hunch/wordpress/update.json` for newer builds (local builds and git checkouts do not). When you embed posts in wp-admin, your browser loads Transformers.js (from jsDelivr by default; you can host it yourself and change the URL in the settings) and the model's weights from the Hugging Face Hub. Those requests carry no post text.
+No post text or visitor data leaves your site. On the front end, PHP makes no external requests; in wp-admin, nightly builds downloaded from GitHub Pages check `https://swissspidy.github.io/hunch/wordpress/update.json` for newer builds (local builds and git checkouts do not). When you embed posts in wp-admin, your browser loads Transformers.js (from jsDelivr by default; the `hunch_transformers_url` filter points it at a copy you host yourself) and the model's weights from the Hugging Face Hub. Those requests carry no post text.
 
 = Can I see whether visitors click the recommendations? =
 
 Hunch sends nothing, so it can't count clicks itself. The lists fire a `hunch:click` event in the page when a visitor clicks a post, with the list (`hunch-related` or `hunch-for-you`), the post's position and whether the list was personalized. Forward it to the analytics you already use, for example with a small script in your theme: `document.addEventListener('hunch:click', ({ detail }) => plausible('Recommendation click', { props: { list: detail.list, position: detail.position } }));`. The `hunch:ready` event marks a list as shown.
+
+= Does it work with Polylang? =
+
+Yes. With Polylang active, each language gets its own index in `wp-content/uploads/hunch/<language>/`, and the lists only show posts in the language of the page: related posts never suggest a post in another language, nor the post's own translation. Posts of types Polylang doesn't translate appear in every language. Vectors are per post, so turning Polylang on or off, or adding or removing a language, rewrites the files without embedding anything again (shortly after the next visit to wp-admin).
 
 = What does the visitor's browser download? =
 
@@ -77,7 +81,7 @@ A list of signals: the post's id, the kind (view, click, dwell, follow, hide), a
 
 = What does deleting the plugin remove? =
 
-Its settings, the stored vectors and the files in `wp-content/uploads/hunch/`, on every site of a network. Visitors' reading histories are in their own browsers: the personalization controls' "Forget" deletes them.
+Its settings, the stored vectors and the files in `wp-content/uploads/hunch/` (with Polylang, every language's), on every site of a network. Visitors' reading histories are in their own browsers: the personalization controls' "Forget" deletes them.
 
 == Hooks ==
 

@@ -10,6 +10,17 @@
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 /**
+ * The names in a directory, without `.` and `..` (none when it doesn't exist).
+ *
+ * @param string $dir The directory.
+ * @return string[]
+ */
+function hunch_uninstall_entries( $dir ) {
+	$names = is_dir( $dir ) ? scandir( $dir ) : false;
+	return is_array( $names ) ? array_values( array_diff( $names, array( '.', '..' ) ) ) : array();
+}
+
+/**
  * Removes Hunch's data from the current site.
  */
 function hunch_uninstall_site() {
@@ -26,17 +37,35 @@ function hunch_uninstall_site() {
 	if ( ! is_dir( $dir ) ) {
 		return;
 	}
-	$files = array_merge(
-		(array) glob( $dir . '/shards/*.hunch' ),
-		(array) glob( $dir . '/shards/*.tmp' ),
-		array( $dir . '/manifest.json', $dir . '/manifest.json.tmp', $dir . '/.htaccess' )
-	);
-	foreach ( $files as $file ) {
-		if ( is_string( $file ) && is_file( $file ) ) {
-			wp_delete_file( $file );
+	// The site's catalog, and with Polylang one per language in a directory of its own (the
+	// root's `shards/` too: a language named `shards` keeps its manifest there). Listed with
+	// scandir(), not glob(): the uploads path may hold glob characters, such as `[1]`.
+	$catalogs = array( $dir );
+	foreach ( hunch_uninstall_entries( $dir ) as $name ) {
+		if ( is_dir( $dir . '/' . $name ) ) {
+			$catalogs[] = $dir . '/' . $name;
 		}
 	}
-	@rmdir( $dir . '/shards' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- best effort.
+	foreach ( $catalogs as $catalog ) {
+		$files = array( $catalog . '/manifest.json', $catalog . '/manifest.json.tmp' );
+		foreach ( hunch_uninstall_entries( $catalog . '/shards' ) as $name ) {
+			if ( '.hunch' === substr( $name, -6 ) || '.tmp' === substr( $name, -4 ) ) {
+				$files[] = $catalog . '/shards/' . $name;
+			}
+		}
+		foreach ( $files as $file ) {
+			if ( is_string( $file ) && is_file( $file ) ) {
+				wp_delete_file( $file );
+			}
+		}
+		@rmdir( $catalog . '/shards' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- best effort.
+		if ( $catalog !== $dir ) {
+			@rmdir( $catalog ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- best effort.
+		}
+	}
+	if ( is_file( $dir . '/.htaccess' ) ) {
+		wp_delete_file( $dir . '/.htaccess' );
+	}
 	@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- best effort.
 }
 
