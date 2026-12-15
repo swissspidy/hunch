@@ -58,7 +58,10 @@ npx hunch wp-sync --site https://example.com
 `wp-sync` checks the site's active model, skips posts that are already current or not indexed,
 embeds in batches (`--batch-size`, 1–50, default 8), uploads each vector via
 `PUT /wp-json/hunch/v1/posts/<id>/vector`, and calls `POST /wp-json/hunch/v1/regenerate` when at
-least one vector was stored (unless `--no-regenerate` is passed).
+least one vector was stored or when `GET /hunch/v1/status` reports a pending or failed rebuild
+(`needsRegenerate: true`, unless `--no-regenerate` is passed). On sites with plain permalinks (or a
+custom REST prefix), it automatically falls back from `/wp-json/hunch/v1/...` to
+`/?rest_route=/hunch/v1/...` when the initial `GET` returns a non-REST `404`.
 
 ## Option B: WP-CLI (`wp hunch` + `hunch embed`)
 
@@ -91,21 +94,24 @@ wp hunch regenerate
 Other `wp hunch pending` options: `--after=<id>`, `--limit=<n>` (default 50), `--format=table|json|ids|count`.
 `wp hunch import` reads a file path or `-` (stdin) and accepts either a single
 `{ id, hash, vector }` object or a JSON array of them. An empty array `[]` exits 0 without
-rebuilding; empty stdin exits non-zero.
+rebuilding unless `--regenerate` is passed and a previous build is still pending or failed
+(`needsRegenerate: true`), in which case it rebuilds the index; empty stdin exits non-zero.
 
 ## Option C: Direct REST API (`hunch/v1`)
 
 Use this when calling HTTP directly (for example, from an existing script or when `hunch wp-sync`
 cannot reach the site directly, such as through a custom proxy). Authenticate with a WordPress
-Application Password (HTTP Basic Auth) or a logged-in cookie plus `X-WP-Nonce`.
+Application Password (HTTP Basic Auth) or a logged-in cookie plus `X-WP-Nonce`. On sites with plain
+permalinks, replace `/wp-json/hunch/v1/<route>` with `/?rest_route=/hunch/v1/<route>` (using `&`
+for extra query parameters).
 
 | Method & route                                  | Capability       | Purpose                                                                                                           |
 | ----------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `GET /wp-json/hunch/v1/status`                  | `manage_options` | Returns `{ total, embedded, missing, stale, model, state }`                                                       |
+| `GET /wp-json/hunch/v1/status`                  | `manage_options` | Returns `{ total, embedded, missing, stale, staleReconciled, needsRegenerate, model, state }`                     |
 | `GET /wp-json/hunch/v1/pending?after=0&limit=8` | `manage_options` | Returns `{ model, posts, cursor, done, scanned }` (`limit` 1–50); loop with `after=cursor` until `done` is `true` |
 | `GET /wp-json/hunch/v1/posts/<id>/input`        | `edit_post`      | Returns `{ id, input, hash, indexed, current, model }`                                                            |
 | `PUT /wp-json/hunch/v1/posts/<id>/vector`       | `edit_post`      | Body `{ hash, vector }`; stores the vector and schedules regeneration in 30s (`POST` and `PATCH` also accepted)   |
-| `POST /wp-json/hunch/v1/regenerate`             | `manage_options` | Clears any scheduled run and writes `manifest.json` and shards immediately                                        |
+| `POST /wp-json/hunch/v1/regenerate`             | `manage_options` | Replaces any queued run and writes `manifest.json` and shards immediately (schedules a retry on write failure)    |
 
 Workflow:
 
@@ -125,16 +131,30 @@ Workflow:
 
 ## Verify and troubleshoot
 
-Confirm `missing` and `stale` are both `0` (and `state.error` is absent) with
-`wp hunch status --format=json` or `GET /wp-json/hunch/v1/status`.
+With `wp hunch status --format=json` or `GET /wp-json/hunch/v1/status`, confirm:
+
+- `missing` is `0` and `stale` is `0`,
+- `staleReconciled` is `true` (meaning `_hunch_stale` flags have been checked against stored
+  hashes for the active model during a regeneration),
+- `needsRegenerate` is `false` and `state.error` is absent.
+
+Because `stale` counts `_hunch_stale` flags (updated on `wp_after_insert_post`, re-checked on
+`store()`, and reconciled during regeneration), verify freshness directly by hash whenever
+`staleReconciled` is `false` or after direct database edits or `hunch_post_text` filter changes:
+run `wp hunch pending --all --format=count` (expect `0`) or page through `GET /wp-json/hunch/v1/pending`
+until `done` is `true` (expect no posts). If `needsRegenerate` is `true` or `state.error` is set,
+run `wp hunch regenerate` or `POST /wp-json/hunch/v1/regenerate` (and re-run the embed step if
+reconciliation surfaces newly flagged stale posts).
 
 - **`409 hunch_stale_input` (or "skipped stale")**: the post changed after its input was fetched,
   or it was embedded with a different model/weights variant. Re-fetch and re-run.
 - **`409 hunch_busy` on regenerate**: another rebuild is running; Hunch automatically schedules a
   follow-up run.
-- **`403` on `POST /regenerate` during `wp-sync --post`**: the vector was already stored and
-  WP-Cron will rebuild in ~30s. Pass `--no-regenerate` when authenticating as a user without
-  `manage_options`.
+- **`500 hunch_store_failed`**: WordPress did not persist the vector, hash, or model post meta;
+  the post stays pending/stale and should be retried after checking the database.
+- **`403` on `POST /regenerate` or `GET /status` during `wp-sync --post`**: any uploaded vector was
+  already stored and WP-Cron will rebuild in ~30s. Pass `--no-regenerate` when authenticating as a
+  user without `manage_options`.
 - **Redirect refused by `wp-sync`**: pass the canonical `--site` URL (for example `https://` with
   or without `www.`) so credentials are not sent across redirects.
 - **Missing `@huggingface/transformers`**: install the optional peer dependency on the machine

@@ -47,11 +47,14 @@ policy to static plugin assets such as `assets/embed-worker.js` (or disallow wor
   the `hunch/v1` `status`, `pending` and `posts/<id>/input` routes include the active `model`
   (`id`, `revision`, `dtype`, `file`, `nativeDims`). `hunch wp-sync` embeds pending posts (or
   `--post <id>`) in Node over the REST API with an Application Password (`HUNCH_WP_PASSWORD`,
-  HTTPS or loopback only, refusing redirects and unpinned models). For sites reached via WP-CLI,
+  HTTPS or loopback only, refusing redirects and unpinned models, falling back to `?rest_route=`
+  on a non-REST 404 for plain permalinks). For sites reached via WP-CLI,
   `wp hunch` (`status`, `pending`, `input`, `import`, `regenerate`) stays pure PHP with no
   shelling out to Node: pipe `wp hunch pending --all --format=json` or `wp hunch input <id>`
   through `hunch embed` (locally or over SSH) and into `wp hunch import - --regenerate`. Both
-  commands skip `.hunch-cache/` because post meta is the cache, and an agent skill at
+  commands skip `.hunch-cache/` because post meta is the cache, and both still rebuild on a rerun
+  with nothing left to embed when `status` reports `needsRegenerate: true` (a pending `hunch_dirty`
+  change, failed build, count/version mismatch or unreconciled stale flags). An agent skill at
   [`.agents/skills/hunch-wordpress-index/SKILL.md`](../../.agents/skills/hunch-wordpress-index/SKILL.md)
   documents both workflows.
 - **PHP computes the model input, not the browser.** The input is the document prompt filled
@@ -65,12 +68,14 @@ policy to static plugin assets such as `assets/embed-worker.js` (or disallow wor
   are published from the post as it is now, but the vector stays the last one embedded. Dropping
   the post until someone runs "Build index" (posts edited outside the block editor) would take it
   out of every list for a typo fix; the old vector is still close to the post's meaning. On
-  `wp_after_insert_post`, PHP marks such posts with `_hunch_stale` (cleared when reverted or
-  re-embedded, and reconciled during regeneration) so `status` and Settings → Hunch report both
-  `missing` and `stale` counts. When either is non-zero, an admin notice on the Dashboard and
-  indexed post-type list screens (for `manage_options`, backed by a 5-minute transient cleared on
-  writes) links to Settings → Hunch. "Build index" and `wp hunch pending` list such posts as
-  pending and embed them.
+  `wp_after_insert_post`, PHP marks such posts with `_hunch_stale` (cleared when reverted,
+  re-checked against a fresh read of the post in `store()`, and reconciled during regeneration) so
+  `status` and Settings → Hunch report both `missing` and `stale` counts. `status` also exposes
+  `staleReconciled` (whether regeneration has checked `_hunch_stale` for the active model;
+  `admin_init` schedules a rebuild for older published catalogs that lack it). When either count
+  is non-zero, an admin notice on the Dashboard and indexed post-type list screens (for
+  `manage_options`, backed by a 5-minute transient cleared on writes) links to Settings → Hunch.
+  "Build index" and `wp hunch pending` recompute input hashes and list such posts as pending.
 - **The browser sends the model's full output: 768 float32 values, little-endian, base64**
   (4 KB), stored as post meta with the hash and the model key. The site truncates
   (Matryoshka), renormalizes and quantizes when it writes the shards. Like the CLI's cache, this
@@ -125,8 +130,9 @@ manifest names. These classes don't need WordPress.
   `INSERT IGNORE` (as WordPress's own upgrader lock) and holding a random token and an expiry.
   A run that died (a fatal error, a timeout) leaves a lock that the next run takes over after 10
   minutes, with a compare-and-swap on its old value, and a run releases only its own lock. A run
-  that finds the lock taken schedules itself again. A scheduled run whose write fails is retried
-  three times, 2, 4 and 8 minutes apart; the error is kept in the state for the settings screen.
+  that finds the lock taken schedules itself again. A scheduled or immediate run whose write fails
+  is retried three times, 2, 4 and 8 minutes apart (an immediate run starts a fresh retry cycle);
+  the error is kept in the state for the settings screen.
 - **Files are replaced atomically:** every shard and the manifest are written to a `.tmp` file
   and renamed into place, so a web server never serves a half-written file.
 - **An empty catalog** (every post unpublished) deletes the manifest at once, so pages stop

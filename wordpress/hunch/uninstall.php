@@ -24,7 +24,7 @@ function hunch_uninstall_entries( $dir ) {
  * Removes Hunch's data from the current site.
  */
 function hunch_uninstall_site() {
-	foreach ( array( 'hunch_settings', 'hunch_state', 'hunch_retries', 'hunch_regenerating' ) as $option ) {
+	foreach ( array( 'hunch_settings', 'hunch_state', 'hunch_retries', 'hunch_dirty', 'hunch_regenerating' ) as $option ) {
 		delete_option( $option );
 	}
 	delete_transient( 'hunch_status_counts' );

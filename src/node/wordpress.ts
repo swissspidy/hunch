@@ -146,7 +146,7 @@ export async function embedJson(raw: string, options: EmbedJsonOptions): Promise
 
 /** Embeds missing or stale posts on a WordPress site via its `hunch/v1` REST API. */
 export async function syncWordPress(options: WpSyncOptions): Promise<void> {
-  const apiBase = parseSiteApiBase(options.site);
+  const siteBase = parseSiteBase(options.site);
   if (!options.user) throw new Error('wp-sync needs --user or HUNCH_WP_USER');
   if (options.user.includes(':')) {
     throw new Error('WordPress username cannot contain ":" for HTTP Basic authentication');
@@ -159,8 +159,29 @@ export async function syncWordPress(options: WpSyncOptions): Promise<void> {
   }
 
   const auth = `Basic ${Buffer.from(`${options.user}:${options.password}`, 'utf8').toString('base64')}`;
-  const request = (method: string, route: string, body?: unknown) =>
-    wpFetch(new URL(route, apiBase), method, auth, body);
+  let routeMode: RouteMode = 'pretty';
+  let probed = false;
+  const request = async (method: string, route: string, body?: unknown): Promise<WpResponse> => {
+    const url = buildRouteUrl(siteBase, routeMode, route);
+    const res = await wpFetch(url, method, auth, body);
+    if (!probed) {
+      probed = true;
+      // Plain permalinks (and custom REST prefixes) serve the API at ?rest_route=/... instead of
+      // /wp-json/. Retry once on a non-REST 404 from the initial GET, keeping the same origin and
+      // redirect policy.
+      if (method === 'GET' && res.status === 404 && !isRestError(res.data)) {
+        const fallback = await wpFetch(buildRouteUrl(siteBase, 'query', route), method, auth, body);
+        if ((fallback.ok && fallback.validJson) || isRestError(fallback.data)) {
+          routeMode = 'query';
+          return fallback;
+        }
+      }
+    }
+    if (res.ok && res.text && !res.validJson) {
+      throw new Error(`${method} ${url.href} did not return valid JSON`);
+    }
+    return res;
+  };
 
   let provider: EmbeddingProvider | undefined;
   const getProvider = async (siteModel: SiteModel | undefined): Promise<EmbeddingProvider> => {
@@ -184,6 +205,7 @@ export async function syncWordPress(options: WpSyncOptions): Promise<void> {
   let embedded = 0;
   let skipped = 0;
   let stale = 0;
+  let needsRegenerate = false;
 
   const uploadBatch = async (
     posts: PendingPost[],
@@ -242,6 +264,7 @@ export async function syncWordPress(options: WpSyncOptions): Promise<void> {
     } else {
       const statusRes = await request('GET', 'status');
       if (!statusRes.ok) throw httpError('GET', 'status', statusRes);
+      needsRegenerate = statusNeedsRegenerate(statusRes.data);
       const statusModel =
         isRecord(statusRes.data) && statusRes.data.model != null
           ? parseSiteModel(statusRes.data.model)
@@ -274,15 +297,32 @@ export async function syncWordPress(options: WpSyncOptions): Promise<void> {
     await provider?.dispose?.();
   }
 
+  // On a --post rerun where every vector is already stored, check whether an earlier rebuild is
+  // still pending or failed before skipping regeneration.
+  if (embedded === 0 && options.regenerate && options.postIds.length > 0) {
+    const statusRes = await request('GET', 'status');
+    if (statusRes.status === 403) {
+      throw new Error(
+        'GET /hunch/v1/status returned HTTP 403 while checking whether the index needs regeneration; ' +
+          'pass --no-regenerate if this user lacks manage_options',
+      );
+    }
+    if (!statusRes.ok) throw httpError('GET', 'status', statusRes);
+    needsRegenerate = statusNeedsRegenerate(statusRes.data);
+  }
+
   let suffix = '';
-  if (embedded > 0 && options.regenerate) {
+  if ((embedded > 0 || needsRegenerate) && options.regenerate) {
     const res = await request('POST', 'regenerate');
     if (res.status === 409) {
       suffix = '; regeneration already running, another run is scheduled';
     } else if (res.status === 403) {
+      const stored =
+        embedded > 0
+          ? `Stored ${embedded} ${embedded === 1 ? 'vector' : 'vectors'} (regeneration is scheduled via WP-Cron), but `
+          : '';
       throw new Error(
-        `Stored ${embedded} ${embedded === 1 ? 'vector' : 'vectors'} (regeneration is scheduled via WP-Cron), ` +
-          'but POST regenerate returned 403; pass --no-regenerate if this user lacks manage_options',
+        `${stored}POST regenerate returned 403; pass --no-regenerate if this user lacks manage_options`,
       );
     } else if (!res.ok) {
       throw httpError('POST', 'regenerate', res);
@@ -294,12 +334,14 @@ export async function syncWordPress(options: WpSyncOptions): Promise<void> {
     }
   } else if (embedded > 0) {
     suffix = '; regeneration scheduled via WP-Cron';
+  } else if (needsRegenerate) {
+    suffix = '; index still needs regeneration';
   }
 
   const parts = [`${embedded} embedded`];
   if (skipped > 0) parts.push(`${skipped} skipped`);
   if (stale > 0) parts.push(`${stale} stale`);
-  options.log(`${apiBase.origin}: ${parts.join(', ')}${suffix}`);
+  options.log(`${siteBase.origin}: ${parts.join(', ')}${suffix}`);
 
   if (stale > 0) {
     throw new Error(
@@ -417,7 +459,9 @@ async function resolveForSite(
   return provider;
 }
 
-function parseSiteApiBase(raw: string): URL {
+type RouteMode = 'pretty' | 'query';
+
+function parseSiteBase(raw: string): URL {
   let url: URL;
   try {
     url = new URL(raw);
@@ -436,8 +480,33 @@ function parseSiteApiBase(raw: string): URL {
   if (url.protocol !== 'https:' && !isLoopback) {
     throw new Error(`Refusing to send credentials over non-HTTPS --site "${raw}"`);
   }
-  const base = url.href.endsWith('/') ? url.href : `${url.href}/`;
-  return new URL('wp-json/hunch/v1/', base);
+  return new URL(url.href.endsWith('/') ? url.href : `${url.href}/`);
+}
+
+function buildRouteUrl(siteBase: URL, mode: RouteMode, route: string): URL {
+  if (mode === 'pretty') return new URL(`wp-json/hunch/v1/${route}`, siteBase);
+  const [path, query] = route.split('?', 2);
+  const url = new URL(siteBase.href);
+  url.search = `?rest_route=/hunch/v1/${path}${query ? `&${query}` : ''}`;
+  return url;
+}
+
+function statusNeedsRegenerate(data: unknown): boolean {
+  if (!isRecord(data)) return false;
+  if (typeof data.needsRegenerate === 'boolean') return data.needsRegenerate;
+  const state = isRecord(data.state) ? data.state : undefined;
+  if (state && typeof state.error === 'string' && state.error.length > 0) return true;
+  if (typeof data.embedded === 'number') {
+    const hasVersion = Boolean(state && typeof state.version === 'string' && state.version);
+    if (data.embedded > 0 && !hasVersion) return true;
+    if (data.embedded === 0 && hasVersion) return true;
+    if (state && typeof state.count === 'number' && state.count !== data.embedded) return true;
+  }
+  return false;
+}
+
+function isRestError(data: unknown): boolean {
+  return isRecord(data) && typeof data.code === 'string' && data.code.length > 0;
 }
 
 interface WpResponse {
@@ -445,6 +514,7 @@ interface WpResponse {
   status: number;
   data: unknown;
   text: string;
+  validJson: boolean;
 }
 
 async function wpFetch(
@@ -472,14 +542,16 @@ async function wpFetch(
   }
   const text = await res.text();
   let data: unknown;
+  let validJson = false;
   if (text) {
     try {
       data = JSON.parse(text);
+      validJson = true;
     } catch {
-      if (res.ok) throw new Error(`${method} ${url.href} did not return valid JSON`);
+      // Callers decide whether a non-JSON 2xx is an error (e.g. during plain-permalink probing).
     }
   }
-  return { ok: res.ok, status: res.status, data, text };
+  return { ok: res.ok, status: res.status, data, text, validJson };
 }
 
 function httpError(method: string, route: string, res: WpResponse): Error {

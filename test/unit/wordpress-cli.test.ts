@@ -399,8 +399,10 @@ test('hunch wp-sync with nothing pending skips embedding and regeneration', asyn
           embedded: 5,
           missing: 0,
           stale: 0,
+          staleReconciled: true,
+          needsRegenerate: false,
           model: GEMMA_Q8_MODEL,
-          state: {},
+          state: { version: 'v1', count: 5 },
         });
       }
       if (url.pathname === '/wp-json/hunch/v1/pending') {
@@ -636,6 +638,219 @@ test('hunch wp-sync validates --site, credentials, redirects, cursor, and model'
         runCli(['wp-sync', '--site', origin], env),
         /Refusing to load unpinned model/,
       );
+    },
+  );
+});
+
+test('hunch wp-sync retries publication when nothing is pending but regeneration is needed', async () => {
+  const env = { HUNCH_WP_USER: 'alice', HUNCH_WP_PASSWORD: 'secret' };
+  let statusPayload: Record<string, unknown> = {
+    total: 2,
+    embedded: 2,
+    missing: 0,
+    stale: 0,
+    staleReconciled: true,
+    needsRegenerate: true,
+    model: GEMMA_Q8_MODEL,
+    state: { version: 'v1', count: 2, error: 'disk full' },
+  };
+  let statusCode = 200;
+  const calls: string[] = [];
+
+  await withServer(
+    (req, res) => {
+      const url = new URL(req.url!, 'http://127.0.0.1');
+      calls.push(`${req.method} ${url.pathname}`);
+      if (url.pathname === '/wp-json/hunch/v1/status') {
+        if (statusCode === 403) {
+          return sendJson(res, 403, { code: 'rest_forbidden', message: 'Forbidden' });
+        }
+        return sendJson(res, 200, statusPayload);
+      }
+      if (url.pathname === '/wp-json/hunch/v1/pending') {
+        return sendJson(res, 200, {
+          model: GEMMA_Q8_MODEL,
+          posts: [],
+          cursor: 2,
+          done: true,
+          scanned: 2,
+        });
+      }
+      if (url.pathname === '/wp-json/hunch/v1/posts/2/input') {
+        return sendJson(res, 200, {
+          ...makePost(2, 'title: Two | text: Stored'),
+          indexed: true,
+          current: true,
+          model: GEMMA_Q8_MODEL,
+        });
+      }
+      if (req.method === 'POST' && url.pathname === '/wp-json/hunch/v1/regenerate') {
+        return sendJson(res, 200, { version: 'v2', count: 2, pending: 0, stale: 0 });
+      }
+      return sendJson(res, 500, { message: `unexpected ${req.method} ${url.pathname}` });
+    },
+    async (origin) => {
+      // Full sync retries failed rebuild without loading the model.
+      const full = await runCli(['wp-sync', '--site', origin], env);
+      assert.match(full.stderr, /0 embedded; index has 2 posts, version v2/);
+      assert.deepEqual(calls, [
+        'GET /wp-json/hunch/v1/status',
+        'GET /wp-json/hunch/v1/pending',
+        'POST /wp-json/hunch/v1/regenerate',
+      ]);
+
+      // Older status payload without needsRegenerate still retries on state.error or missing version.
+      calls.length = 0;
+      statusPayload = {
+        total: 2,
+        embedded: 2,
+        model: GEMMA_Q8_MODEL,
+        state: {},
+      };
+      const legacy = await runCli(['wp-sync', '--site', origin], env);
+      assert.match(legacy.stderr, /0 embedded; index has 2 posts, version v2/);
+      assert.ok(calls.includes('POST /wp-json/hunch/v1/regenerate'));
+
+      // --post rerun where the vector is already current checks status and retries publication.
+      calls.length = 0;
+      statusPayload = {
+        total: 2,
+        embedded: 2,
+        needsRegenerate: true,
+        model: GEMMA_Q8_MODEL,
+        state: { version: 'v1', count: 2, error: 'disk full' },
+      };
+      const single = await runCli(['wp-sync', '--site', origin, '--post', '2'], env);
+      assert.match(single.stderr, /0 embedded, 1 skipped; index has 2 posts, version v2/);
+      assert.deepEqual(calls, [
+        'GET /wp-json/hunch/v1/posts/2/input',
+        'GET /wp-json/hunch/v1/status',
+        'POST /wp-json/hunch/v1/regenerate',
+      ]);
+
+      // --post rerun on a cleanly published index skips POST regenerate.
+      calls.length = 0;
+      statusPayload = {
+        total: 2,
+        embedded: 2,
+        needsRegenerate: false,
+        model: GEMMA_Q8_MODEL,
+        state: { version: 'v2', count: 2 },
+      };
+      const clean = await runCli(['wp-sync', '--site', origin, '--post', '2'], env);
+      assert.match(clean.stderr, /0 embedded, 1 skipped$/m);
+      assert.deepEqual(calls, [
+        'GET /wp-json/hunch/v1/posts/2/input',
+        'GET /wp-json/hunch/v1/status',
+      ]);
+
+      // --post rerun without manage_options tells the caller to pass --no-regenerate.
+      statusCode = 403;
+      await assert.rejects(
+        runCli(['wp-sync', '--site', origin, '--post', '2'], env),
+        /--no-regenerate/,
+      );
+
+      // --no-regenerate never calls status or regenerate on --post.
+      calls.length = 0;
+      await runCli(['wp-sync', '--site', origin, '--post', '2', '--no-regenerate'], env);
+      assert.deepEqual(calls, ['GET /wp-json/hunch/v1/posts/2/input']);
+    },
+  );
+});
+
+test('hunch wp-sync falls back to ?rest_route= on plain-permalink sites', async () => {
+  const env = { HUNCH_WP_USER: 'alice', HUNCH_WP_PASSWORD: 'secret' };
+  const p1 = makePost(1, 'title: Plain | text: Permalinks');
+  let mode: 'plain' | 'rest-404' | 'non-wp' | 'redirect-fallback' = 'plain';
+  const calls: string[] = [];
+
+  await withServer(
+    async (req, res) => {
+      const url = new URL(req.url!, 'http://127.0.0.1');
+      calls.push(`${req.method} ${url.pathname}${url.search}`);
+
+      if (url.pathname.startsWith('/blog/wp-json/')) {
+        if (mode === 'rest-404') {
+          return sendJson(res, 404, { code: 'rest_no_route', message: 'No route was found.' });
+        }
+        res.writeHead(404, { 'Content-Type': 'text/html' });
+        res.end('<h1>Not Found</h1>');
+        return;
+      }
+
+      if (mode === 'non-wp') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body>Home</body></html>');
+        return;
+      }
+      if (mode === 'redirect-fallback') {
+        res.writeHead(302, { Location: 'https://other.example/' });
+        res.end();
+        return;
+      }
+
+      const route = url.searchParams.get('rest_route');
+      if (req.method === 'GET' && route === '/hunch/v1/status') {
+        return sendJson(res, 200, {
+          total: 1,
+          embedded: 0,
+          missing: 1,
+          stale: 0,
+          needsRegenerate: false,
+          model: HASH_SITE_MODEL,
+          state: {},
+        });
+      }
+      if (req.method === 'GET' && route === '/hunch/v1/pending') {
+        assert.equal(url.searchParams.get('after'), '0');
+        assert.equal(url.searchParams.get('limit'), '8');
+        return sendJson(res, 200, {
+          model: HASH_SITE_MODEL,
+          posts: [p1],
+          cursor: 1,
+          done: true,
+          scanned: 1,
+        });
+      }
+      if (req.method === 'PUT' && route === '/hunch/v1/posts/1/vector') {
+        await readBody(req);
+        return sendJson(res, 200, { id: 1, stored: true });
+      }
+      if (req.method === 'POST' && route === '/hunch/v1/regenerate') {
+        return sendJson(res, 200, { version: 'plain1', count: 1, pending: 0, stale: 0 });
+      }
+      return sendJson(res, 404, { message: 'not found' });
+    },
+    async (origin) => {
+      const site = `${origin}/blog`;
+      const res = await runCli(
+        ['wp-sync', '--site', site, '--provider', 'hash', '--native-dims', '768'],
+        env,
+      );
+      assert.match(res.stderr, /1 embedded; index has 1 posts, version plain1/);
+      assert.deepEqual(calls, [
+        'GET /blog/wp-json/hunch/v1/status',
+        'GET /blog/?rest_route=/hunch/v1/status',
+        'GET /blog/?rest_route=/hunch/v1/pending&after=0&limit=8',
+        'PUT /blog/?rest_route=/hunch/v1/posts/1/vector',
+        'POST /blog/?rest_route=/hunch/v1/regenerate',
+      ]);
+
+      // A real WP REST 404 (e.g. plugin inactive) does not retry with ?rest_route=.
+      calls.length = 0;
+      mode = 'rest-404';
+      await assert.rejects(runCli(['wp-sync', '--site', site], env), /No route was found/);
+      assert.deepEqual(calls, ['GET /blog/wp-json/hunch/v1/status']);
+
+      // A non-WordPress HTML 200 on ?rest_route= is ignored and the original 404 is reported.
+      calls.length = 0;
+      mode = 'non-wp';
+      await assert.rejects(runCli(['wp-sync', '--site', site], env), /returned HTTP 404/);
+
+      // Redirects on the fallback URL are still refused.
+      mode = 'redirect-fallback';
+      await assert.rejects(runCli(['wp-sync', '--site', site], env), /Refusing redirect/);
     },
   );
 });

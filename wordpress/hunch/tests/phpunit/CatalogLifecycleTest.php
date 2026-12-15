@@ -646,5 +646,288 @@ final class CatalogLifecycleTest extends TestCase {
 		$this->assertSame( 2, $state['count'] );
 		$this->assertSame( 0, $state['pending'] );
 		$this->assertSame( 0, $state['stale'] );
+		$this->assertFalse( Hunch_Catalog::needs_regeneration() );
+	}
+
+	public function test_store_verifies_meta_writes_and_callers_handle_failure() {
+		$p1    = $this->add_post( 1 );
+		$orig  = Hunch_Catalog::input( $p1 );
+		$bytes = $this->sample_vector_bytes( 1.0 );
+
+		$this->assertTrue( Hunch_Catalog::store( $p1, $orig['hash'], $bytes ) );
+		// Unchanged values cause update_post_meta() to return false; read-back still succeeds.
+		$this->assertTrue( Hunch_Catalog::store( $p1, $orig['hash'], $bytes ) );
+
+		// Edit post so it is stale, then fail each metadata key in turn.
+		$p1->post_content = 'Changed content';
+		Hunch_Catalog::on_after_insert( $p1->ID, $p1 );
+		$this->assertSame( '1', get_post_meta( 1, Hunch_Catalog::META_STALE, true ) );
+		$updated   = Hunch_Catalog::input( $p1 );
+		$new_bytes = $this->sample_vector_bytes( 3.0 );
+
+		$GLOBALS['hunch_catalog_test']['cron']           = array();
+		$GLOBALS['hunch_catalog_test']['fail_meta_keys'] = array( Hunch_Catalog::META_VECTOR );
+		$this->assertFalse( Hunch_Catalog::store( $p1, $updated['hash'], $new_bytes ) );
+		$this->assertSame( $orig['hash'], get_post_meta( 1, Hunch_Catalog::META_HASH, true ) );
+		$this->assertSame( '1', get_post_meta( 1, Hunch_Catalog::META_STALE, true ) );
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		// REST put_vector() surfaces a WP_Error on failed store().
+		$rest_result = Hunch_Rest::put_vector(
+			new WP_REST_Request(
+				array(
+					'id'     => 1,
+					'hash'   => $updated['hash'],
+					'vector' => $this->sample_vector_base64( 3.0 ),
+				)
+			)
+		);
+		$this->assertInstanceOf( WP_Error::class, $rest_result );
+		$this->assertSame( 'hunch_store_failed', $rest_result->get_error_code() );
+
+		// CLI import warns, increments failed (not stored), and skips regeneration.
+		$cli  = new Hunch_CLI();
+		$file = $this->uploads_dir . '/fail.json';
+		file_put_contents(
+			$file,
+			json_encode(
+				array(
+					'id'     => 1,
+					'hash'   => $updated['hash'],
+					'vector' => $this->sample_vector_base64( 3.0 ),
+				)
+			)
+		);
+		try {
+			$cli->import( array( $file ), array( 'regenerate' => true ) );
+			$this->fail( 'Expected WP_CLI::error when store() fails.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertStringContainsString( 'Stored 0 vector(s), skipped 0 stale, 1 failed.', $e->getMessage() );
+		}
+		$this->assertNotEmpty( $GLOBALS['hunch_catalog_test']['cli']['warnings'] );
+		$this->assertFileDoesNotExist( $this->uploads_dir . '/hunch/manifest.json' );
+
+		// Failing _hunch_hash keeps _hunch_stale set and leaves the post not current.
+		$GLOBALS['hunch_catalog_test']['fail_meta_keys'] = array( Hunch_Catalog::META_HASH );
+		$this->assertFalse( Hunch_Catalog::store( $p1, $updated['hash'], $new_bytes ) );
+		$this->assertSame( '1', get_post_meta( 1, Hunch_Catalog::META_STALE, true ) );
+		$this->assertFalse( Hunch_Catalog::is_current( $p1, $updated['hash'] ) );
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		// Failing _hunch_model on a new post leaves has_vector() false.
+		$p2 = $this->add_post( 2 );
+		$GLOBALS['hunch_catalog_test']['fail_meta_keys'] = array( Hunch_Catalog::META_MODEL );
+		$this->assertFalse( Hunch_Catalog::store( $p2, Hunch_Catalog::input( $p2 )['hash'], $bytes ) );
+		$this->assertFalse( Hunch_Catalog::has_vector( $p2 ) );
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+	}
+
+	public function test_store_preserves_stale_flag_on_concurrent_save() {
+		$p1   = $this->add_post( 1 );
+		$orig = Hunch_Catalog::input( $p1 );
+
+		$GLOBALS['hunch_catalog_test']['on_meta_write'] = static function ( $post_id, $key ) use ( $p1 ) {
+			if ( 1 === $post_id && Hunch_Catalog::META_HASH === $key ) {
+				$p1->post_content = 'Concurrent edit';
+				$GLOBALS['hunch_catalog_test']['meta'][1][ Hunch_Catalog::META_STALE ] = '1';
+			}
+		};
+
+		$this->assertTrue( Hunch_Catalog::store( $p1, $orig['hash'], $this->sample_vector_bytes() ) );
+		$this->assertSame( '1', get_post_meta( 1, Hunch_Catalog::META_STALE, true ) );
+		$this->assertFalse( Hunch_Catalog::is_current( $p1, Hunch_Catalog::input( $p1 )['hash'] ) );
+	}
+
+	public function test_immediate_regenerate_retries_on_failure_and_empty_import_recovers() {
+		$p1 = $this->add_post( 1 );
+		$this->assertTrue( Hunch_Catalog::store( $p1, Hunch_Catalog::input( $p1 )['hash'], $this->sample_vector_bytes() ) );
+
+		// Block uploads/hunch/shards with a regular file so Hunch_Writer::write() throws cleanly,
+		// and add an orphaned language manifest so retire() schedules its hourly cleanup too.
+		mkdir( $this->uploads_dir . '/hunch/de', 0755, true );
+		file_put_contents( $this->uploads_dir . '/hunch/.htaccess', "# test\n" );
+		file_put_contents( $this->uploads_dir . '/hunch/shards', 'blocker' );
+		file_put_contents( $this->uploads_dir . '/hunch/de/manifest.json', '{}' );
+
+		$before = time();
+		$res    = @Hunch_Rest::post_regenerate();
+		$this->assertInstanceOf( WP_Error::class, $res );
+		$this->assertSame( 'hunch_write_failed', $res->get_error_code() );
+		$this->assertStringContainsString( 'cannot create', $res->get_error_message() );
+		$this->assertSame( 1, (int) get_option( Hunch_Catalog::RETRIES, 0 ) );
+		$this->assertTrue( Hunch_Catalog::needs_regeneration() );
+
+		$events = $GLOBALS['hunch_catalog_test']['cron'][ Hunch_Catalog::HOOK ];
+		$this->assertCount( 2, $events );
+		$this->assertGreaterThanOrEqual( $before + 120, $events[0] );
+		$this->assertLessThanOrEqual( $before + 130, $events[0] );
+		$this->assertGreaterThanOrEqual( $before + HOUR_IN_SECONDS, $events[1] );
+
+		// Scheduled retries back off (2 -> 4 min, 3 -> 8 min) and then stop while staying dirty.
+		$GLOBALS['hunch_catalog_test']['cron'] = array();
+		@Hunch_Catalog::scheduled_regenerate();
+		$this->assertSame( 2, (int) get_option( Hunch_Catalog::RETRIES, 0 ) );
+		$this->assertGreaterThanOrEqual( $before + 240, wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		$GLOBALS['hunch_catalog_test']['cron'] = array();
+		@Hunch_Catalog::scheduled_regenerate();
+		$this->assertSame( 3, (int) get_option( Hunch_Catalog::RETRIES, 0 ) );
+		$this->assertGreaterThanOrEqual( $before + 480, wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		// An explicit CLI regenerate starts a fresh retry cycle even when RETRIES was at MAX_RETRIES.
+		$cli = new Hunch_CLI();
+		try {
+			@$cli->regenerate( array(), array() );
+			$this->fail( 'Expected WP_CLI::error on write failure.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertStringContainsString( 'cannot create', $e->getMessage() );
+		}
+		$this->assertSame( 1, (int) get_option( Hunch_Catalog::RETRIES, 0 ) );
+		$this->assertIsInt( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		// CLI import --regenerate also stores the vector and schedules a retry when the write fails.
+		$p2          = $this->add_post( 2 );
+		$import_file = $this->uploads_dir . '/p2.json';
+		file_put_contents(
+			$import_file,
+			json_encode(
+				array(
+					'id'     => 2,
+					'hash'   => Hunch_Catalog::input( $p2 )['hash'],
+					'vector' => $this->sample_vector_base64( 2.0 ),
+				)
+			)
+		);
+		$GLOBALS['hunch_catalog_test']['cron'] = array();
+		try {
+			@$cli->import( array( $import_file ), array( 'regenerate' => true ) );
+			$this->fail( 'Expected WP_CLI::error on import regeneration failure.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertStringContainsString( 'Stored 1 vector(s), but regeneration failed:', $e->getMessage() );
+		}
+		$this->assertTrue( Hunch_Catalog::has_vector( $p2 ) );
+		$this->assertSame( 1, (int) get_option( Hunch_Catalog::RETRIES, 0 ) );
+		$this->assertIsInt( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		// Busy lock preserves RETRIES and schedules a follow-up in ~30s.
+		update_option( Hunch_Catalog::LOCK, 'other:' . ( time() + 600 ) );
+		$busy = Hunch_Catalog::regenerate_now();
+		$this->assertInstanceOf( WP_Error::class, $busy );
+		$this->assertSame( 'hunch_busy', $busy->get_error_code() );
+		$this->assertSame( 1, (int) get_option( Hunch_Catalog::RETRIES, 0 ) );
+		$this->assertLessThanOrEqual( time() + 35, wp_next_scheduled( Hunch_Catalog::HOOK ) );
+		delete_option( Hunch_Catalog::LOCK );
+
+		// Exhausting scheduled retries clears RETRIES, yet needs_regeneration() stays true.
+		update_option( Hunch_Catalog::RETRIES, Hunch_Catalog::MAX_RETRIES );
+		$GLOBALS['hunch_catalog_test']['cron'] = array();
+		@Hunch_Catalog::scheduled_regenerate();
+		$this->assertFalse( get_option( Hunch_Catalog::RETRIES, false ) );
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+		$this->assertTrue( Hunch_Catalog::needs_regeneration() );
+
+		// Repair the directory; rerunning `wp hunch import [] --regenerate` publishes the stored vectors.
+		unlink( $this->uploads_dir . '/hunch/shards' );
+		$file = $this->uploads_dir . '/empty.json';
+		file_put_contents( $file, '[]' );
+		$this->reset_cli_output();
+		$cli->import( array( $file ), array( 'regenerate' => true ) );
+		$this->assertStringContainsString( 'Nothing to import; rebuilt the index (2 posts, 0 missing, 0 stale).', $GLOBALS['hunch_catalog_test']['cli']['success'][0] );
+		$this->assertFileExists( $this->uploads_dir . '/hunch/manifest.json' );
+		$this->assertFalse( Hunch_Catalog::needs_regeneration() );
+		$this->assertFalse( get_option( Hunch_Catalog::DIRTY, false ) );
+		$this->assertArrayNotHasKey( 'error', get_option( Hunch_Catalog::STATE, array() ) );
+
+		// Another empty import with --regenerate now skips rebuilding.
+		$this->reset_cli_output();
+		$clears_before = $GLOBALS['hunch_catalog_test']['cron_clears'];
+		$cli->import( array( $file ), array( 'regenerate' => true ) );
+		$this->assertSame( array( 'Nothing to import.' ), $GLOBALS['hunch_catalog_test']['cli']['success'] );
+		$this->assertSame( $clears_before, $GLOBALS['hunch_catalog_test']['cron_clears'] );
+	}
+
+	public function test_stale_reconciled_and_check_reconciliation() {
+		Hunch_Catalog::init();
+		$this->assertContains(
+			array( 'admin_init', array( 'Hunch_Catalog', 'check_reconciliation' ), 10, 1 ),
+			$GLOBALS['hunch_catalog_test']['actions']
+		);
+
+		// Empty site is trivially reconciled and needs no rebuild.
+		$empty = Hunch_Catalog::status();
+		$this->assertTrue( $empty['staleReconciled'] );
+		$this->assertFalse( $empty['needsRegenerate'] );
+
+		// Simulate a pre-upgrade site: stored vector with outdated hash, no _hunch_stale, old state.
+		$p1 = $this->add_post( 1 );
+		update_post_meta( 1, Hunch_Catalog::META_VECTOR, $this->sample_vector_base64() );
+		update_post_meta( 1, Hunch_Catalog::META_HASH, str_repeat( 'a', 64 ) );
+		update_post_meta( 1, Hunch_Catalog::META_MODEL, Hunch_Catalog::model_key() );
+		update_option(
+			Hunch_Catalog::STATE,
+			array(
+				'version' => 'legacy',
+				'count'   => 1,
+				'pending' => 0,
+			)
+		);
+
+		$pre = Hunch_Catalog::status();
+		$this->assertSame( 0, $pre['stale'] );
+		$this->assertFalse( $pre['staleReconciled'] );
+		$this->assertTrue( $pre['needsRegenerate'] );
+
+		// Does not re-schedule on admin_init while a build error is already recorded.
+		update_option(
+			Hunch_Catalog::STATE,
+			array(
+				'version' => 'legacy',
+				'count'   => 1,
+				'error'   => 'disk full',
+			)
+		);
+		Hunch_Catalog::check_reconciliation();
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		// Without an error, check_reconciliation() schedules a rebuild.
+		update_option(
+			Hunch_Catalog::STATE,
+			array(
+				'version' => 'legacy',
+				'count'   => 1,
+			)
+		);
+		Hunch_Catalog::check_reconciliation();
+		$this->assertIsInt( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		// Regeneration reconciles _hunch_stale and marks the active model reconciled.
+		$state = Hunch_Catalog::regenerate_now();
+		$this->assertIsArray( $state );
+		$after = Hunch_Catalog::status();
+		$this->assertSame( 1, $after['stale'] );
+		$this->assertTrue( $after['staleReconciled'] );
+		$this->assertFalse( $after['needsRegenerate'] );
+
+		Hunch_Catalog::check_reconciliation();
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		// Switching q8 -> q4 (rebuild) -> edit post -> q8 marks q8 unreconciled until rebuilt.
+		Hunch_Catalog::store( $p1, Hunch_Catalog::input( $p1 )['hash'], $this->sample_vector_bytes() );
+		Hunch_Catalog::regenerate_now();
+		update_option( Hunch_Settings::OPTION, array( 'weights' => 'q4' ) );
+		Hunch_Catalog::regenerate_now();
+		$p1->post_content = 'Edited while on q4';
+		Hunch_Catalog::on_after_insert( $p1->ID, $p1 );
+		$this->assertSame( '', get_post_meta( 1, Hunch_Catalog::META_STALE, true ) );
+
+		update_option( Hunch_Settings::OPTION, array( 'weights' => 'q8' ) );
+		$switched = Hunch_Catalog::status();
+		$this->assertFalse( $switched['staleReconciled'] );
+		$this->assertTrue( $switched['needsRegenerate'] );
+
+		Hunch_Catalog::regenerate_now();
+		$reconciled = Hunch_Catalog::status();
+		$this->assertTrue( $reconciled['staleReconciled'] );
+		$this->assertSame( 1, $reconciled['stale'] );
 	}
 }

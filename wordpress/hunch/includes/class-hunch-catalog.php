@@ -21,6 +21,7 @@ final class Hunch_Catalog {
 	const STATE            = 'hunch_state';
 	const LOCK             = 'hunch_regenerating';
 	const RETRIES          = 'hunch_retries';
+	const DIRTY            = 'hunch_dirty';
 	const STATUS_TRANSIENT = 'hunch_status_counts';
 
 	/**
@@ -45,6 +46,7 @@ final class Hunch_Catalog {
 		add_action( 'add_option_' . Hunch_Settings::OPTION, array( __CLASS__, 'on_settings_change' ) );
 		add_action( 'update_option_' . Hunch_Settings::OPTION, array( __CLASS__, 'on_settings_change' ) );
 		add_action( 'admin_init', array( __CLASS__, 'check_languages' ) );
+		add_action( 'admin_init', array( __CLASS__, 'check_reconciliation' ) );
 	}
 
 	/**
@@ -255,14 +257,37 @@ final class Hunch_Catalog {
 	 * @param WP_Post $post  The post.
 	 * @param string  $hash  The input hash.
 	 * @param string  $bytes The vector, from `check_vector()`.
+	 * @return bool True when the vector, hash and model metadata all persisted.
 	 */
 	public static function store( WP_Post $post, $hash, $bytes ) {
-		update_post_meta( $post->ID, self::META_VECTOR, base64_encode( $bytes ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- binary vector data.
+		$vector = base64_encode( $bytes ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- binary vector data.
+		$model  = self::model_key();
+		// update_post_meta() also returns false for an unchanged value, so read each value back.
+		update_post_meta( $post->ID, self::META_VECTOR, $vector );
+		if ( get_post_meta( $post->ID, self::META_VECTOR, true ) !== $vector ) {
+			return false;
+		}
 		update_post_meta( $post->ID, self::META_HASH, $hash );
-		update_post_meta( $post->ID, self::META_MODEL, self::model_key() );
-		delete_post_meta( $post->ID, self::META_STALE );
+		if ( get_post_meta( $post->ID, self::META_HASH, true ) !== $hash ) {
+			return false;
+		}
+		update_post_meta( $post->ID, self::META_MODEL, $model );
+		if ( get_post_meta( $post->ID, self::META_MODEL, true ) !== $model ) {
+			return false;
+		}
+		// Re-read the post instead of clearing _hunch_stale blindly, so a concurrent save that
+		// landed after the caller validated the input stays marked stale.
+		wp_cache_delete( $post->ID, 'posts' );
+		wp_cache_delete( $post->ID, 'post_meta' );
+		$fresh = get_post( $post->ID );
+		if ( $fresh instanceof WP_Post ) {
+			self::sync_stale_meta( $fresh, self::input( $fresh )['hash'] );
+		} else {
+			delete_post_meta( $post->ID, self::META_STALE );
+		}
 		self::clear_status_cache();
 		self::schedule();
+		return true;
 	}
 
 	/**
@@ -397,15 +422,70 @@ final class Hunch_Catalog {
 	}
 
 	/**
+	 * Whether `_hunch_stale` flags have been reconciled against stored input hashes for the active
+	 * model (always true when no post has a vector for it yet).
+	 *
+	 * @param array $counts Counts from `counts()`.
+	 * @param array $state  Saved `hunch_state` option.
+	 * @return bool
+	 */
+	public static function is_stale_reconciled( array $counts, array $state ) {
+		if ( 0 === (int) $counts['embedded'] ) {
+			return true;
+		}
+		return isset( $state['stale'], $state['reconciledModel'] )
+			&& self::model_key() === $state['reconciledModel'];
+	}
+
+	/**
+	 * Whether the published catalog has pending changes, a failed last build, or unreconciled
+	 * stale flags that a regeneration should resolve.
+	 *
+	 * @param array|null $counts Optional counts from `counts()`.
+	 * @param array|null $state  Optional saved `hunch_state` option.
+	 * @return bool
+	 */
+	public static function needs_regeneration( $counts = null, $state = null ) {
+		if ( '' !== (string) get_option( self::DIRTY, '' ) ) {
+			return true;
+		}
+		if ( null === $state ) {
+			$saved = get_option( self::STATE, array() );
+			$state = is_array( $saved ) ? $saved : array();
+		}
+		if ( ! empty( $state['error'] ) ) {
+			return true;
+		}
+		if ( null === $counts ) {
+			$counts = self::counts();
+		}
+		if ( ! self::is_stale_reconciled( $counts, $state ) ) {
+			return true;
+		}
+		$embedded = (int) $counts['embedded'];
+		if ( $embedded > 0 && empty( $state['version'] ) ) {
+			return true;
+		}
+		if ( 0 === $embedded && ! empty( $state['version'] ) ) {
+			return true;
+		}
+		return isset( $state['count'] ) && (int) $state['count'] !== $embedded;
+	}
+
+	/**
 	 * Counts, active model and last build state for the "Build index" screen, REST API and WP-CLI.
 	 *
-	 * @return array{total: int, embedded: int, missing: int, stale: int, model: array, state: array}
+	 * @return array{total: int, embedded: int, missing: int, stale: int, staleReconciled: bool, needsRegenerate: bool, model: array, state: array}
 	 */
 	public static function status() {
-		$state = get_option( self::STATE, array() );
-		return self::counts() + array(
-			'model' => self::model_info(),
-			'state' => is_array( $state ) ? $state : array(),
+		$saved  = get_option( self::STATE, array() );
+		$state  = is_array( $saved ) ? $saved : array();
+		$counts = self::counts();
+		return $counts + array(
+			'staleReconciled' => self::is_stale_reconciled( $counts, $state ),
+			'needsRegenerate' => self::needs_regeneration( $counts, $state ),
+			'model'           => self::model_info(),
+			'state'           => $state,
 		);
 	}
 
@@ -413,6 +493,7 @@ final class Hunch_Catalog {
 	 * Schedules a regeneration in 30 seconds, once: many changes in a row write once.
 	 */
 	public static function schedule() {
+		update_option( self::DIRTY, wp_generate_password( 12, false ), false );
 		$next = wp_next_scheduled( self::HOOK );
 		// A retry or the empty catalog's clean-up may be pending further out: don't wait for it.
 		if ( ! $next || $next > time() + 60 ) {
@@ -640,10 +721,35 @@ final class Hunch_Catalog {
 			delete_option( self::RETRIES );
 			return;
 		}
-		if ( 'hunch_write_failed' !== $result->get_error_code() ) {
-			return;
-			// Busy: regenerate() has scheduled the next run.
+		if ( 'hunch_write_failed' === $result->get_error_code() ) {
+			self::schedule_retry();
 		}
+		// Busy: regenerate() has scheduled the next run.
+	}
+
+	/**
+	 * Writes the manifest and shards immediately, replacing any queued run. A failed write starts a
+	 * fresh retry cycle (2, 4 and 8 minutes) so clearing the queued hook never leaves stored
+	 * vectors without a retry; when busy, `regenerate()` schedules a follow-up run.
+	 *
+	 * @return array|WP_Error The new state, or the error from `regenerate()`.
+	 */
+	public static function regenerate_now() {
+		wp_clear_scheduled_hook( self::HOOK );
+		$result = self::regenerate();
+		if ( ! is_wp_error( $result ) ) {
+			delete_option( self::RETRIES );
+		} elseif ( 'hunch_write_failed' === $result->get_error_code() ) {
+			delete_option( self::RETRIES );
+			self::schedule_retry();
+		}
+		return $result;
+	}
+
+	/**
+	 * Schedules the next exponential-backoff retry after a write failure, up to `MAX_RETRIES`.
+	 */
+	private static function schedule_retry() {
 		$retries = (int) get_option( self::RETRIES, 0 ) + 1;
 		if ( $retries <= self::MAX_RETRIES ) {
 			update_option( self::RETRIES, $retries, false );
@@ -657,7 +763,7 @@ final class Hunch_Catalog {
 	/**
 	 * Writes the manifest and shards from every published post with a vector, one run at a time.
 	 *
-	 * @return array|WP_Error The new state: `version`, `count`, `pending`, `stale`, `generatedAt`.
+	 * @return array|WP_Error The new state: `version`, `count`, `pending`, `stale`, `reconciledModel`, `generatedAt`.
 	 */
 	public static function regenerate() {
 		$token = self::lock();
@@ -722,15 +828,16 @@ final class Hunch_Catalog {
 	 * @throws Exception When a catalog cannot be written (see Hunch_Writer::write()).
 	 */
 	private static function write() {
-		$settings  = Hunch_Settings::get();
-		$model_key = self::model_key();
-		$languages = self::languages();
-		$keys      = $languages ? $languages : array( '' );
-		$groups    = array_fill_keys( $keys, array() );
-		$items     = array();
-		$rows      = array();
-		$pending   = 0;
-		$stale     = 0;
+		$dirty_token = (string) get_option( self::DIRTY, '' );
+		$settings    = Hunch_Settings::get();
+		$model_key   = self::model_key();
+		$languages   = self::languages();
+		$keys        = $languages ? $languages : array( '' );
+		$groups      = array_fill_keys( $keys, array() );
+		$items       = array();
+		$rows        = array();
+		$pending     = 0;
+		$stale       = 0;
 		// Newest first: the catalog order, and so the cold-start order unless comments decide.
 		for ( $page = 1; ; $page++ ) {
 			$query = new WP_Query(
@@ -785,13 +892,14 @@ final class Hunch_Catalog {
 		}//end for
 
 		$state = array(
-			'version'     => null,
-			'count'       => count( $items ),
-			'pending'     => $pending,
-			'stale'       => $stale,
-			'generatedAt' => Hunch_Format::iso_time( time() ),
-			'catalogs'    => array(),
-			'languages'   => $keys,
+			'version'         => null,
+			'count'           => count( $items ),
+			'pending'         => $pending,
+			'stale'           => $stale,
+			'reconciledModel' => $model_key,
+			'generatedAt'     => Hunch_Format::iso_time( time() ),
+			'catalogs'        => array(),
+			'languages'       => $keys,
 		);
 		// Each catalog is written on its own: a failure in one leaves the others (and the clean-up
 		// below) to go ahead, and the saved state names the manifests actually on disk.
@@ -862,10 +970,17 @@ final class Hunch_Catalog {
 		if ( $errors ) {
 			update_option( self::STATE, $state, false );
 			self::clear_status_cache();
-			// regenerate() records the error with this state and schedules the retries.
+			// regenerate() records the error with this state; scheduled_regenerate() and
+			// regenerate_now() schedule the retries.
 			throw $errors[0];
 		}
 		update_option( self::STATE, $state, false );
+		if ( '' !== $dirty_token ) {
+			wp_cache_delete( self::DIRTY, 'options' );
+			if ( (string) get_option( self::DIRTY, '' ) === $dirty_token ) {
+				delete_option( self::DIRTY );
+			}
+		}
 		self::clear_status_cache();
 		return $state;
 	}
@@ -901,6 +1016,20 @@ final class Hunch_Catalog {
 		// from before per-language catalogs was written for the single one.
 		$written = isset( $state['languages'] ) && is_array( $state['languages'] ) ? $state['languages'] : array( '' );
 		if ( array_diff( $expected, $written ) || array_diff( $written, $expected ) ) {
+			self::schedule();
+		}
+	}
+
+	/**
+	 * Schedules a regeneration when an existing published catalog predates `_hunch_stale` tracking
+	 * (or was last reconciled for another model), so stale flags reflect stored input hashes.
+	 */
+	public static function check_reconciliation() {
+		$state = get_option( self::STATE, array() );
+		if ( ! is_array( $state ) || empty( $state['version'] ) || ! empty( $state['error'] ) ) {
+			return;
+		}
+		if ( ! isset( $state['stale'], $state['reconciledModel'] ) || self::model_key() !== $state['reconciledModel'] ) {
 			self::schedule();
 		}
 	}

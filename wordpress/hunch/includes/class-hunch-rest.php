@@ -166,7 +166,9 @@ final class Hunch_Rest {
 		if ( is_wp_error( $bytes ) ) {
 			return $bytes;
 		}
-		Hunch_Catalog::store( $post, $input['hash'], $bytes );
+		if ( ! Hunch_Catalog::store( $post, $input['hash'], $bytes ) ) {
+			return new WP_Error( 'hunch_store_failed', 'The vector could not be stored.', array( 'status' => 500 ) );
+		}
 		return rest_ensure_response(
 			array(
 				'id'     => $post->ID,
@@ -198,13 +200,12 @@ final class Hunch_Rest {
 	}
 
 	/**
-	 * Writes the manifest and shards now.
+	 * Writes the manifest and shards now, scheduling a retry if the write fails.
 	 *
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public static function post_regenerate() {
-		wp_clear_scheduled_hook( Hunch_Catalog::HOOK );
-		$state = Hunch_Catalog::regenerate();
+		$state = Hunch_Catalog::regenerate_now();
 		return is_wp_error( $state ) ? $state : rest_ensure_response( $state );
 	}
 }

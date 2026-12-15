@@ -71,6 +71,14 @@ final class Hunch_CLI {
 				'value' => (string) $status['stale'],
 			),
 			array(
+				'field' => 'stale_reconciled',
+				'value' => ! empty( $status['staleReconciled'] ) ? 'yes' : 'no',
+			),
+			array(
+				'field' => 'needs_regenerate',
+				'value' => ! empty( $status['needsRegenerate'] ) ? 'yes' : 'no',
+			),
+			array(
 				'field' => 'model',
 				'value' => sprintf( '%s@%s (%s)', $model['id'], $model['revision'], $model['dtype'] ),
 			),
@@ -263,8 +271,9 @@ final class Hunch_CLI {
 	 * ---
 	 *
 	 * [--regenerate]
-	 * : Write the manifest and shards immediately when at least one vector is stored, instead of
-	 * waiting for WP-Cron.
+	 * : Write the manifest and shards immediately when at least one vector is stored (or when the
+	 * input is `[]` and a previous build is still pending or failed), instead of waiting for
+	 * WP-Cron.
 	 *
 	 * ## EXAMPLES
 	 *
@@ -293,6 +302,21 @@ final class Hunch_CLI {
 			WP_CLI::error( $entries );
 		}
 		if ( ! $entries ) {
+			if ( ! empty( $assoc_args['regenerate'] ) && Hunch_Catalog::needs_regeneration() ) {
+				$state = Hunch_Catalog::regenerate_now();
+				if ( is_wp_error( $state ) ) {
+					WP_CLI::error( sprintf( 'Nothing to import, and regeneration failed: %s', $state->get_error_message() ) );
+				}
+				WP_CLI::success(
+					sprintf(
+						'Nothing to import; rebuilt the index (%d posts, %d missing, %d stale).',
+						(int) $state['count'],
+						(int) $state['pending'],
+						isset( $state['stale'] ) ? (int) $state['stale'] : 0
+					)
+				);
+				return;
+			}
 			WP_CLI::success( 'Nothing to import.' );
 			return;
 		}
@@ -334,15 +358,18 @@ final class Hunch_CLI {
 				continue;
 			}
 
-			Hunch_Catalog::store( $post, $input['hash'], $bytes );
+			if ( ! Hunch_Catalog::store( $post, $input['hash'], $bytes ) ) {
+				WP_CLI::warning( sprintf( 'Post %d: could not store the vector; skipped.', $post->ID ) );
+				++$failed;
+				continue;
+			}
 			++$stored;
 		}//end foreach
 
 		$regenerated = false;
 		$state       = null;
 		if ( ! empty( $assoc_args['regenerate'] ) && $stored > 0 ) {
-			wp_clear_scheduled_hook( Hunch_Catalog::HOOK );
-			$state = Hunch_Catalog::regenerate();
+			$state = Hunch_Catalog::regenerate_now();
 			if ( is_wp_error( $state ) ) {
 				WP_CLI::error( sprintf( 'Stored %d vector(s), but regeneration failed: %s', $stored, $state->get_error_message() ) );
 			}
@@ -406,8 +433,7 @@ final class Hunch_CLI {
 			WP_CLI::error( sprintf( 'Unsupported format "%s". Use table or json.', $format ) );
 		}
 
-		wp_clear_scheduled_hook( Hunch_Catalog::HOOK );
-		$state = Hunch_Catalog::regenerate();
+		$state = Hunch_Catalog::regenerate_now();
 		if ( is_wp_error( $state ) ) {
 			WP_CLI::error( $state->get_error_message() );
 		}
