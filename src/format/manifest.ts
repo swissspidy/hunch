@@ -115,30 +115,31 @@ export function spaceKey(model: ModelInfo, dims: number): string {
 
 /** Throws unless `value` looks like a manifest this version of Hunch can read. */
 export function assertManifest(value: unknown): asserts value is Manifest {
-  if (typeof value !== 'object' || value === null) {
-    throw new TypeError('Hunch manifest: not an object');
-  }
+  const bad = (msg: string): never => {
+    throw new TypeError(`Hunch manifest: ${msg}`);
+  };
+  if (typeof value !== 'object' || value === null) bad('not an object');
   const m = value as Partial<Manifest>;
-  if (m.format !== MANIFEST_FORMAT) {
-    throw new TypeError(`Hunch manifest: format is ${JSON.stringify(m.format)}`);
-  }
+  if (m.format !== MANIFEST_FORMAT) bad(`format is ${JSON.stringify(m.format)}`);
   if (m.formatVersion !== MANIFEST_FORMAT_VERSION) {
-    throw new TypeError(
-      `Hunch manifest: format version ${m.formatVersion} is not supported (expected ${MANIFEST_FORMAT_VERSION})`,
-    );
+    bad(`format version ${m.formatVersion} is not supported (expected ${MANIFEST_FORMAT_VERSION})`);
   }
   if (
     typeof m.space !== 'string' ||
-    typeof m.dims !== 'number' ||
+    !Number.isInteger(m.dims) ||
+    (m.dims as number) <= 0 ||
     typeof m.model !== 'object' ||
     m.model === null ||
     !Array.isArray(m.shards) ||
-    !m.shards.every((shard: Partial<ShardRef> | null) => typeof shard?.url === 'string')
+    !m.shards.every(
+      (shard: Partial<ShardRef> | null) =>
+        typeof shard?.url === 'string' && typeof shard.sha256 === 'string',
+    )
   ) {
-    throw new TypeError('Hunch manifest: missing space, dims, model or shard URLs');
+    bad('missing space, dims, model or shard URLs');
   }
   if (m.quantization !== 'int8' && m.quantization !== 'float32') {
-    throw new TypeError(`Hunch manifest: unknown quantization ${JSON.stringify(m.quantization)}`);
+    bad(`unknown quantization ${JSON.stringify(m.quantization)}`);
   }
 }
 

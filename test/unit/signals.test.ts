@@ -162,3 +162,75 @@ test('IndexedDbStore stores, deletes, keeps state and destroys its database', as
     globalThis.indexedDB = original;
   }
 });
+
+test('repeated explicit signals for the same item do not accumulate unboundedly', () => {
+  const repeatedFollow = aggregate(
+    [
+      { itemId: 'a', kind: 'follow', weight: 5, at: now - 3 },
+      { itemId: 'a', kind: 'follow', weight: 5, at: now - 2 },
+      { itemId: 'a', kind: 'follow', weight: 5, at: now - 1 },
+    ],
+    now,
+    21,
+  );
+  assert.equal(repeatedFollow.get('a')!.score, 5);
+  assert.equal(repeatedFollow.get('a')!.hidden, false);
+
+  const repeatedHide = aggregate(
+    [
+      { itemId: 'a', kind: 'hide', weight: -5, at: now - 2 },
+      { itemId: 'a', kind: 'hide', weight: -5, at: now - 1 },
+    ],
+    now,
+    21,
+  );
+  assert.equal(repeatedHide.get('a')!.score, -5);
+  assert.equal(repeatedHide.get('a')!.hidden, true);
+
+  // Switching from hide to follow uses the latest explicit signal rather than cancelling to 0.
+  const flipped = aggregate(
+    [
+      { itemId: 'a', kind: 'hide', weight: -5, at: now - 2 },
+      { itemId: 'a', kind: 'follow', weight: 5, at: now - 1 },
+    ],
+    now,
+    21,
+  );
+  assert.equal(flipped.get('a')!.score, 5);
+  assert.equal(flipped.get('a')!.hidden, false);
+});
+
+test('IndexedDbStore.tx() does not emit an unhandled rejection when a transaction aborts', async () => {
+  const original = globalThis.indexedDB;
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  // A fake IDBFactory whose transaction aborts right after the request is created.
+  const factory = new IDBFactory();
+  const realOpen = factory.open.bind(factory);
+  globalThis.indexedDB = Object.assign(Object.create(factory), {
+    open(name: string, version?: number) {
+      const req = realOpen(name, version);
+      req.addEventListener('success', () => {
+        const db = req.result;
+        const realTx = db.transaction.bind(db);
+        db.transaction = ((storeNames: string | string[], mode?: IDBTransactionMode) => {
+          const tx = realTx(storeNames, mode);
+          queueMicrotask(() => tx.abort());
+          return tx;
+        }) as typeof db.transaction;
+      });
+      return req;
+    },
+  });
+  try {
+    const store = new IndexedDbStore('hunch-abort-test');
+    await assert.rejects(store.add({ itemId: 'a', kind: 'view', weight: 1, at: 1 }));
+    // Give the event loop a tick for any unhandledRejection to fire.
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    globalThis.indexedDB = original;
+  }
+});

@@ -147,10 +147,8 @@ export class Catalog {
   }
 
   /** Loads the shards of the given sections (all shards when `sections` is omitted). */
-  async loadSections(sections?: readonly string[]): Promise<void> {
-    const refs = this.manifest.shards.filter(
-      (ref) => !sections || (ref.section !== null && sections.includes(ref.section)),
-    );
+  async loadSections(sections?: readonly (string | null)[]): Promise<void> {
+    const refs = this.manifest.shards.filter((ref) => !sections || sections.includes(ref.section));
     await Promise.all(refs.map((ref) => this.loadShard(ref)));
   }
 
@@ -160,10 +158,10 @@ export class Catalog {
    */
   async find(id: string, sectionHint?: string): Promise<number | undefined> {
     const known = this.ids.get(id);
-    if (known !== undefined) return known;
-    const refs = [...this.manifest.shards].sort(
-      (a, b) => Number(b.section === sectionHint) - Number(a.section === sectionHint),
-    );
+    if (known !== undefined || this.byShard.size === this.manifest.shards.length) return known;
+    const refs = this.manifest.shards
+      .filter((ref) => !this.byShard.has(ref))
+      .sort((a, b) => Number(b.section === sectionHint) - Number(a.section === sectionHint));
     for (const ref of refs) {
       await this.loadShard(ref);
       const row = this.ids.get(id);
@@ -290,7 +288,7 @@ export class Catalog {
       url,
       subtle ? undefined : { integrity: sri(ref.sha256, url) },
     );
-    if (!response.ok) throw new Error(`Hunch: shard ${url} returned ${response.status}`);
+    if (!response.ok) shardError(url, `returned ${response.status}`);
     const buffer = await response.arrayBuffer();
     // Shards that arrive together are hashed, decoded and indexed in tasks of their own, so
     // none of them blocks input for long (ADR 0008).
@@ -298,18 +296,11 @@ export class Catalog {
     if (subtle) await verify(subtle, buffer, ref, url);
     await yieldToPage();
     const shard = decodeShard(buffer);
-    if (shard.space !== this.manifest.space) {
-      throw new Error(
-        `Hunch: shard ${url} is from space ${shard.space}, not ${this.manifest.space}`,
-      );
-    }
-    if (shard.dims !== this.manifest.dims) {
-      throw new Error(`Hunch: shard ${url} has ${shard.dims} dims, not ${this.manifest.dims}`);
-    }
-    if (shard.quantization !== this.manifest.quantization) {
-      throw new Error(
-        `Hunch: shard ${url} is ${shard.quantization}, not ${this.manifest.quantization}`,
-      );
+    const { space, dims, quantization } = this.manifest;
+    if (shard.space !== space) shardError(url, `is from space ${shard.space}, not ${space}`);
+    if (shard.dims !== dims) shardError(url, `has ${shard.dims} dims, not ${dims}`);
+    if (shard.quantization !== quantization) {
+      shardError(url, `is ${shard.quantization}, not ${quantization}`);
     }
     await yieldToPage();
     const { count } = shard;
@@ -352,17 +343,21 @@ export class Catalog {
     const size = Math.max(rows, Math.ceil(this.prior.length * 1.5));
     const resize = <T extends Float32Array | Float64Array | Int32Array>(
       old: T,
-      make: (n: number) => T,
+      Ctor: new (n: number) => T,
     ): T => {
-      const grown = make(size);
+      const grown = new Ctor(size);
       grown.set(old);
       return grown;
     };
-    this.invNorm = resize(this.invNorm, (n) => new Float32Array(n));
-    this.prior = resize(this.prior, (n) => new Float64Array(n));
-    this.time = resize(this.time, (n) => new Float64Array(n));
-    this.section = resize(this.section, (n) => new Int32Array(n));
+    this.invNorm = resize(this.invNorm, Float32Array);
+    this.prior = resize(this.prior, Float64Array);
+    this.time = resize(this.time, Float64Array);
+    this.section = resize(this.section, Int32Array);
   }
+}
+
+function shardError(url: URL, msg: string): never {
+  throw new Error(`Hunch: shard ${url} ${msg}`);
 }
 
 async function verify(
@@ -375,13 +370,13 @@ async function verify(
   for (const byte of new Uint8Array(await subtle.digest('SHA-256', buffer))) {
     hex += byte.toString(16).padStart(2, '0');
   }
-  if (hex !== ref.sha256) throw new Error(`Hunch: shard ${url} does not match the manifest's hash`);
+  if (hex !== ref.sha256.toLowerCase()) shardError(url, "does not match the manifest's hash");
 }
 
 /** A hex SHA-256 as a Subresource Integrity value (`sha256-` and the digest in base64). */
 function sri(hex: string, url: URL): string {
   // Browsers skip the check for metadata they can't parse, so a bad hash must fail here.
-  if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error(`Hunch: shard ${url} has no valid SHA-256`);
+  if (!/^[0-9a-f]{64}$/i.test(hex)) shardError(url, 'has no valid SHA-256');
   const bytes = hex.match(/../g)!.map((b) => parseInt(b, 16));
   return `sha256-${btoa(String.fromCharCode(...bytes))}`;
 }

@@ -136,3 +136,25 @@ test('redundancy is rescaled linearly, not thresholded', () => {
   );
   assert.ok(Math.abs(ranked[1]!.redundancy - 0.5) < 1e-9, String(ranked[1]!.redundancy));
 });
+
+test('non-finite diversity, poolSize, n and non-positive halfLifeDays are handled safely', () => {
+  const sims = [0.1, 0.9, 0.5, 0.7];
+  const pair = () => 0.5;
+  for (const diversity of [Number.NaN, -1, 2, Infinity, -Infinity]) {
+    const ranked = rank([0, 1, 2, 3], input(sims, pair), { ...options, diversity });
+    assert.equal(ranked.length, 3);
+    assert.ok(ranked.every((r) => Number.isFinite(r.score)));
+  }
+  const nanPool = rank([0, 1, 2, 3], input(sims, pair), { ...options, poolSize: Number.NaN });
+  assert.deepEqual(
+    nanPool.map((r) => r.index),
+    [1, 3, 2],
+  );
+  assert.deepEqual(rank([0, 1], input([0.5, 0.6], pair), { ...options, n: Number.NaN }), []);
+
+  const now = Date.parse('2026-01-31T00:00:00Z');
+  assert.equal(recency('2026-01-01T00:00:00Z', now, -30), 0);
+  assert.equal(recency('2026-01-01T00:00:00Z', now, 0), 0);
+  assert.equal(recency('2026-01-01T00:00:00Z', now, Number.NaN), 0);
+  assert.equal(recency('2026-01-31T00:00:00Z', now, -30), 1);
+});
