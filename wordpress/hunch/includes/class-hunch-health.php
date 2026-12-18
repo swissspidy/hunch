@@ -197,6 +197,27 @@ final class Hunch_Health {
 			);
 		}
 
+		if ( Hunch_Catalog::needs_regeneration( $counts, $state ) ) {
+			return array(
+				'label'       => __( 'Hunch recommendation catalog needs to be rebuilt', 'hunch' ),
+				'status'      => 'recommended',
+				'badge'       => array(
+					'label' => __( 'Hunch', 'hunch' ),
+					'color' => 'orange',
+				),
+				'description' => sprintf(
+					'<p>%s</p>',
+					esc_html__( 'Recent changes have not been written to the Hunch catalog yet. A rebuild may already be scheduled, or you can run it now.', 'hunch' )
+				),
+				'actions'     => sprintf(
+					'<p><a href="%s">%s</a></p>',
+					esc_url( $settings_url ),
+					esc_html__( 'Build index', 'hunch' )
+				),
+				'test'        => 'hunch_index',
+			);
+		}
+
 		if ( $total > 0 ) {
 			$summary = sprintf(
 				/* translators: 1: number of indexed posts, 2: total number of published posts */
@@ -239,8 +260,9 @@ final class Hunch_Health {
 		$state    = is_array( $saved ) ? $saved : array();
 
 		$version      = defined( 'HUNCH_VERSION' ) ? (string) HUNCH_VERSION : '0.1.0';
-		$model_value  = sprintf( '%s (%s, %s)', $model['id'], $model['revision'], $model['dtype'] );
-		$post_types   = implode( ', ', (array) $settings['post_types'] );
+		$model_dtype  = isset( $model['dtype'] ) && is_scalar( $model['dtype'] ) ? (string) $model['dtype'] : '';
+		$model_value  = sprintf( '%s (%s, %s)', $model['id'], $model['revision'], $model_dtype );
+		$post_types   = implode( ', ', array_filter( (array) $settings['post_types'], 'is_scalar' ) );
 		$generated_at = isset( $state['generatedAt'] ) && is_string( $state['generatedAt'] ) ? $state['generatedAt'] : '';
 		$build_ver    = isset( $state['version'] ) && is_string( $state['version'] ) ? $state['version'] : '';
 		$last_error   = isset( $state['error'] ) && is_string( $state['error'] ) ? $state['error'] : '';
@@ -270,7 +292,7 @@ final class Hunch_Health {
 				),
 				'quantization' => array(
 					'label' => __( 'Quantization', 'hunch' ),
-					'value' => (string) $settings['quantization'],
+					'value' => is_scalar( $settings['quantization'] ) ? (string) $settings['quantization'] : '',
 				),
 				'post_types'   => array(
 					'label' => __( 'Post types', 'hunch' ),
@@ -278,7 +300,7 @@ final class Hunch_Health {
 				),
 				'consent'      => array(
 					'label' => __( 'Consent mode', 'hunch' ),
-					'value' => (string) $settings['consent'],
+					'value' => is_scalar( $settings['consent'] ) ? (string) $settings['consent'] : '',
 				),
 				'indexed'      => array(
 					'label' => __( 'Indexed posts', 'hunch' ),

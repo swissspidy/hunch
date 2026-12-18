@@ -306,6 +306,30 @@ final class HealthTest extends TestCase {
 		$this->assertStringContainsString( 'options-general.php?page=hunch', $result['actions'] );
 	}
 
+	public function test_index_returns_recommended_when_regeneration_is_pending() {
+		$post1 = $this->add_post( 1 );
+		$this->store_vector( $post1, 1.0 );
+		Hunch_Catalog::regenerate();
+		$this->assertSame( 'good', Hunch_Health::test_index()['status'] );
+
+		// Storing a second post's vector without regenerating leaves the catalog behind.
+		$post2 = $this->add_post( 2 );
+		$this->store_vector( $post2, 2.0 );
+		$pending = Hunch_Health::test_index();
+		$this->assertSame( 'recommended', $pending['status'] );
+		$this->assertSame( 'orange', $pending['badge']['color'] );
+		$this->assertStringContainsString( 'needs to be rebuilt', $pending['label'] );
+		$this->assertStringContainsString( 'options-general.php?page=hunch', $pending['actions'] );
+
+		// Regenerating returns the check to good.
+		Hunch_Catalog::regenerate();
+		$this->assertSame( 'good', Hunch_Health::test_index()['status'] );
+
+		// A dirty marker alone (e.g. a post changed or was unpublished) also reports recommended.
+		Hunch_Catalog::schedule();
+		$this->assertSame( 'recommended', Hunch_Health::test_index()['status'] );
+	}
+
 	public function test_health_handles_corrupt_non_scalar_hunch_state_fields() {
 		$post1 = $this->add_post( 1 );
 		$this->store_vector( $post1, 1.0 );

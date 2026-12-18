@@ -320,7 +320,7 @@ final class Hunch_Front {
 			return;
 		}
 		wp_print_inline_script_tag(
-			'document.addEventListener("wp_listen_for_consent_change", (e) => { const v = e.detail?.preferences; if (v === "allow") document.querySelectorAll("hunch-for-you, hunch-digest").forEach((l) => l.refresh?.()); if (v !== "deny") return; try { indexedDB.deleteDatabase("hunch").onsuccess = () => document.dispatchEvent(new Event("hunch:forgotten")); } catch {} });'
+			'document.addEventListener("wp_listen_for_consent_change", (e) => { const v = e.detail?.preferences; const refresh = () => document.querySelectorAll("hunch-for-you, hunch-digest").forEach((l) => l.refresh?.()); if (v === "allow") { refresh(); return; } if (v !== "deny") return; refresh(); try { indexedDB.deleteDatabase("hunch").onsuccess = () => { document.dispatchEvent(new Event("hunch:forgotten")); refresh(); }; } catch {} });'
 		);
 	}
 
