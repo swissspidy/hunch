@@ -11,6 +11,7 @@ import { Base, hunchOf, manifestOf } from './slots.ts';
 export class HunchPageElement extends Base {
   #stop: (() => void) | undefined;
   #key: string | undefined;
+  #transition = 0;
 
   /** @internal Custom element lifecycle, called by the browser. */
   static observedAttributes = ['item', 'manifest'];
@@ -28,26 +29,26 @@ export class HunchPageElement extends Base {
     // Resolved URLs cannot contain NUL (percent-encoded to %00), so this key cannot collide.
     const key = item && url ? `${url}\0${item}` : undefined;
     if (key && key === this.#key) return;
+    const transition = this.#transition + 1;
     this.disconnectedCallback();
-    if (!key) return;
+    // A synchronous consent hook during cleanup may have started a newer transition or detached us.
+    if (transition !== this.#transition || !key || !this.isConnected) return;
     this.#key = key;
-    let stopped = false;
-    this.#stop = () => (stopped = true);
     void hunchOf(this)
       .then((hunch) => {
-        if (stopped) return;
+        if (transition !== this.#transition) return;
         if (!this.isConnected) {
-          this.#key = this.#stop = undefined;
+          this.#key = undefined;
           return;
         }
         const stop = hunch.observe(item!);
         // A synchronous consent hook inside observe() may have disconnected or restarted us.
-        if (stopped) stop();
+        if (transition !== this.#transition) stop();
         else this.#stop = stop;
       })
       .catch(() => {
         // Allow a later attribute change or reconnect to retry after a failed setup.
-        if (!stopped) this.#key = this.#stop = undefined;
+        if (transition === this.#transition) this.#key = undefined;
       });
   }
 
@@ -58,7 +59,9 @@ export class HunchPageElement extends Base {
 
   /** @internal Custom element lifecycle, called by the browser. */
   disconnectedCallback(): void {
-    this.#stop?.();
+    this.#transition++;
+    const stop = this.#stop;
     this.#key = this.#stop = undefined;
+    stop?.();
   }
 }

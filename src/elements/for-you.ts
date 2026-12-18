@@ -60,17 +60,21 @@ export class HunchForYouElement extends SlotsElement {
     'because-min',
   ];
 
+  protected async confirm(hunch: Hunch, run: number): Promise<boolean> {
+    const consented = await hunch.consented();
+    if (run === this.run) this.#consented = consented;
+    return consented;
+  }
+
   protected async recommend(
     hunch: Hunch,
     n: number,
     fallback: readonly string[],
   ): Promise<Recommendation[] | null> {
     const run = this.run;
-    const consented = await hunch.consented();
-    if (run !== this.run) return null;
-    this.#consented = consented;
     // Without consent or stored signals the fallback stays, so no shards need to be fetched.
-    if (!consented || !(await hunch.export()).signals.length || run !== this.run) return null;
+    if (!(await this.confirm(hunch, run)) || run !== this.run) return null;
+    if (!(await hunch.export()).signals.length || run !== this.run) return null;
     const recommendations = await hunch.recommend({
       n,
       sections: listAttr(this, 'sections'),
@@ -78,18 +82,15 @@ export class HunchForYouElement extends SlotsElement {
       exclude: listAttr(this, 'exclude'),
       includeSeen: this.hasAttribute('include-seen'),
     });
-    // Re-check consent after ranking: it may have been withdrawn while signals or shards loaded.
-    const still = await hunch.consented();
     if (run !== this.run) return null;
-    this.#consented = still;
-    if (!still) return null;
-    if (recommendations.some((r) => r.why.confidence > 0)) return recommendations;
-    // No profile yet, but an item the visitor hid must not stay in the fallback: re-read signals
-    // after ranking (without fetching shards) so a concurrent hide or withdrawal is honored, and
-    // drop any item hidden since ranking read the store.
-    const agg = aggregate((await hunch.export()).signals, 0, 1);
-    return fallback.some((id) => agg.get(id)?.hidden)
-      ? recommendations.filter((r) => !agg.get(r.id)?.hidden)
+    // Re-read signals after ranking (without fetching shards) so concurrent hides, forget(), or
+    // consent withdrawal are honored for both personalized and zero-confidence results.
+    const { signals } = await hunch.export();
+    if (!signals.length) return null;
+    const agg = aggregate(signals, 0, 1);
+    const visible = recommendations.filter((r) => !agg.get(r.id)?.hidden);
+    return visible.some((r) => r.why.confidence > 0) || fallback.some((id) => agg.get(id)?.hidden)
+      ? visible
       : null;
   }
 
@@ -135,6 +136,7 @@ export class HunchForYouElement extends SlotsElement {
     }
     this.#hiding.add(id);
     const click = ++this.#clicks;
+    const connection = this.connection;
     void hunchOf(this)
       .then((hunch) => hunch.record('hide', id))
       .then((recorded) => {
@@ -143,15 +145,18 @@ export class HunchForYouElement extends SlotsElement {
         // Later clicks on its button, until the list replaces it, only rank again.
         this.#stored.add(id);
         if (this.isConnected) {
-          if (click === this.#clicks) this.focusAfter = index;
+          const same = connection === this.connection;
+          if (same && click === this.#clicks) this.focusAfter = index;
           this.refresh();
-        }
-        const announce = this.querySelector<HTMLElement>('[data-hunch-announce]');
-        if (announce) {
-          announce.textContent = '';
-          setTimeout(() => {
-            if (this.isConnected) announce.textContent = announce.dataset.message ?? '';
-          });
+          const announce = same ? this.querySelector<HTMLElement>('[data-hunch-announce]') : null;
+          if (announce) {
+            announce.textContent = '';
+            setTimeout(() => {
+              if (!this.isConnected || connection !== this.connection) return;
+              const current = this.querySelector<HTMLElement>('[data-hunch-announce]');
+              if (current) current.textContent = current.dataset.message ?? '';
+            });
+          }
         }
         emit(this, 'hide', { id });
       })

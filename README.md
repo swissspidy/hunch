@@ -170,8 +170,9 @@ In code: `await hunch.sinceLastVisit({ n: 5 })`, and `summarize(items)` from
 Hunch never sends anything, so it can't tell you whether readers click its recommendations.
 Its components tell your page instead: `hunch:ready` fires when a list is filled (an
 impression, with `detail.recommendations`), and `hunch:click` bubbles when a link (`a` or
-`[data-hunch-href]`) to the slot's item (matching its primary link's web `href`, not a secondary
-link such as a byline or an anchor without a destination) is clicked, with `detail`
+`[data-hunch-href]`) to the slot's item (matching its primary link's resolved web `href`, not a
+click outside a link, a link to a different destination such as a byline, or an anchor without a
+web `href`) is clicked, with `detail`
 `{ id, url, position, list, personalized }`. Send them to the analytics you
 already use, without any profile:
 

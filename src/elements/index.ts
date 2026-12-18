@@ -17,7 +17,9 @@
  * `hunch:ready` (detail: `{ recommendations }`) and `hunch:error` (detail: `{ error }`). A
  * click on a link (`a` or `[data-hunch-href]`) inside a slot whose `data-hunch-id` is set,
  * pointing to the same web URL as the slot's primary link, records a `click` signal (with
- * consent); secondary links and links without a destination are ignored.
+ * consent); clicks outside a link, links to a different destination, and links without a web
+ * `href` are ignored, while another link to the same resolved URL (and content inside a matching
+ * link) still counts.
  *
  * @module @swissspidy/hunch/elements
  */
