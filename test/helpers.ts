@@ -8,7 +8,9 @@ import type { EmbeddingProvider } from '../src/node/providers/types.ts';
 
 const dirs: string[] = [];
 // Registered at the top level: an after() inside a hook would run when the hook ends.
-after(() => Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true }))));
+after(() =>
+  Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5 }))),
+);
 
 /** A fresh temporary directory, removed after the test file. */
 export async function tempDir(): Promise<string> {

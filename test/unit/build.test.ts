@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { decodeShard } from '../../src/format/shard.ts';
 import { build, computePriors } from '../../src/node/build.ts';
 import { spaceKey } from '../../src/format/manifest.ts';
-import { EmbeddingCache } from '../../src/node/cache.ts';
+import { EmbeddingCache, retryTransientFs, writeAtomic } from '../../src/node/cache.ts';
 import { transformersProvider } from '../../src/node/providers/transformers.ts';
+import { documentInput } from '../../src/node/providers/types.ts';
 import type { CatalogItem } from '../../src/node/types.ts';
 import { countingProvider, tempDir } from '../helpers.ts';
 
@@ -305,4 +307,226 @@ test('EmbeddingGemma q4 uses the file browsers can run, and that file is part of
   assert.match(spaceKey(q4, 256), /\|dtype=q4\|file=model_no_gather\|native=768\|/);
   const key = (model: typeof q8) => EmbeddingCache.open(model).then((c) => c.key('input'));
   assert.notEqual(await key(q4), await key({ ...q4, file: undefined }));
+});
+
+test('documentInput substitutes {title} and {text} in a single pass without interpreting $ patterns', () => {
+  const prompt = 'title: {title} | text: {text}';
+  assert.equal(
+    documentInput(prompt, 'Using {text} and $$', "Body with {title}, $$5, $&, $' and $`"),
+    "title: Using {text} and $$ | text: Body with {title}, $$5, $&, $' and $`",
+  );
+  assert.equal(documentInput(prompt, '', 'Body $$'), 'title: none | text: Body $$');
+});
+
+test('a truncated cache file is rejected cleanly and concurrent builds leave no stray temp files', async () => {
+  const out = await tempDir();
+  const provider = countingProvider(8);
+  // Valid HNCC header claiming 1 entry of 8 dims (expected 16 + 32 + 32 = 80 bytes), truncated to 40 bytes.
+  const truncated = Buffer.alloc(40);
+  truncated.writeUInt32LE(0x43434e48, 0);
+  truncated.writeUInt32LE(1, 4);
+  truncated.writeUInt32LE(8, 8);
+  truncated.writeUInt32LE(1, 12);
+  const cachePath = join(out, `${provider.model.id.replace('/', '_')}@1.vec`);
+  await writeFile(cachePath, truncated);
+  await assert.rejects(
+    build({ items, outDir: out, provider, cacheDir: out, dims: 8 }),
+    /truncated or corrupt/,
+  );
+
+  // Two concurrent builds sharing output and cache directories complete cleanly with no .tmp leftovers.
+  const shared = await tempDir();
+  const cache = join(shared, 'cache');
+  await Promise.all([
+    build({ items, outDir: shared, provider: countingProvider(8), cacheDir: cache, dims: 8 }),
+    build({ items, outDir: shared, provider: countingProvider(8), cacheDir: cache, dims: 8 }),
+  ]);
+  const rootFiles = await readdir(shared);
+  const shardFiles = await readdir(join(shared, 'shards'));
+  const cacheFiles = await readdir(cache);
+  assert.deepEqual(
+    [...rootFiles, ...shardFiles, ...cacheFiles].filter((f) => f.endsWith('.tmp')),
+    [],
+  );
+});
+
+test('transformersProvider.dispose() does not re-throw when loading failed', async () => {
+  // 1. Missing/failing module import (even when @huggingface/transformers is installed).
+  const importHook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === '@huggingface/transformers') {
+        throw new Error('injected import failure');
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const provider = transformersProvider();
+    await assert.rejects(provider.embed(['hello']), /needs @huggingface\/transformers/);
+    await assert.doesNotReject(() => provider.dispose!());
+  } finally {
+    importHook.deregister();
+  }
+
+  // 2. Module resolves, but loading the model rejects.
+  const stub = `data:text/javascript,${encodeURIComponent(
+    `export const AutoTokenizer = { from_pretrained: async () => () => ({}) };
+     export const AutoModel = { from_pretrained: async () => { throw new Error('injected model load failure'); } };`,
+  )}`;
+  const modelHook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === '@huggingface/transformers') {
+        return { url: stub, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const provider = transformersProvider();
+    await assert.rejects(provider.embed(['hello']), /injected model load failure/);
+    await assert.doesNotReject(() => provider.dispose!());
+  } finally {
+    modelHook.deregister();
+  }
+});
+
+test('concurrent builds pruning stale shards complete cleanly without ENOENT', async () => {
+  const out = await tempDir();
+  const provider = countingProvider(8);
+  // Build 1 creates three shards (s1, s2, s3).
+  const first = await build({
+    items: [
+      { id: 'a1', url: '/a1', title: 'A1', text: 'A1', section: 's1' },
+      { id: 'a2', url: '/a2', title: 'A2', text: 'A2', section: 's2' },
+      { id: 'a3', url: '/a3', title: 'A3', text: 'A3', section: 's3' },
+    ],
+    outDir: out,
+    cacheDir: false,
+    provider,
+    dims: 8,
+  });
+  const staleFiles = new Set(first.manifest.shards.map((s) => s.url.replace(/^shards\//, '')));
+  // Build 2 replaces the manifest with sb so s1/s2/s3 become stale on the next build.
+  await build({
+    items: [{ id: 'b', url: '/b', title: 'B', text: 'B', section: 'sb' }],
+    outDir: out,
+    cacheDir: false,
+    provider,
+    dims: 8,
+  });
+  // Ten concurrent builds all attempt to prune s1/s2/s3 simultaneously.
+  const results = await Promise.all(
+    Array.from({ length: 10 }, () =>
+      build({
+        items: [{ id: 'c', url: '/c', title: 'C', text: 'C', section: 'sc' }],
+        outDir: out,
+        cacheDir: false,
+        provider,
+        dims: 8,
+      }),
+    ),
+  );
+  assert.equal(results.length, 10);
+  const uniqueRemoved = new Set(results.flatMap((r) => r.removed));
+  // Concurrent lock-free unlink() across libuv threads cannot guarantee at-most-once
+  // reporting on all filesystems (e.g. Windows NTFS delete-disposition and macOS APFS
+  // VFS removal can return success to racing callers). Verify the cross-platform
+  // invariants instead: no crashes, every stale shard pruned and reported, active
+  // shard preserved, and zero .tmp leftovers.
+  const rootFiles = await readdir(out);
+  const remaining = await readdir(join(out, 'shards'));
+  const activeShard = results[0]!.manifest.shards[0]!.url.replace(/^shards\//, '');
+  assert.ok(
+    remaining.includes(activeShard),
+    `active shard ${activeShard} was unexpectedly removed`,
+  );
+  for (const stale of staleFiles) {
+    assert.ok(uniqueRemoved.has(stale), `stale shard ${stale} was not reported in removed`);
+    assert.ok(!remaining.includes(stale), `stale shard ${stale} was not pruned`);
+  }
+  assert.deepEqual(
+    [...rootFiles, ...remaining].filter((f) => f.endsWith('.tmp')),
+    [],
+  );
+});
+
+test('writeAtomic retries transient EPERM/EBUSY/EACCES rename errors and cleans up temp files on failure', async () => {
+  const dir = await tempDir();
+  const target = join(dir, 'atomic.txt');
+  const transientCodes = ['EPERM', 'EBUSY', 'EACCES'] as const;
+  let attempts = 0;
+
+  await writeAtomic(target, 'ok', async (src, dest) => {
+    const code = transientCodes[attempts++];
+    if (code) {
+      const err = new Error(`simulated ${code}`) as NodeJS.ErrnoException;
+      err.code = code;
+      throw err;
+    }
+    await rename(src, dest);
+  });
+
+  assert.equal(attempts, 4);
+  assert.equal(await readFile(target, 'utf8'), 'ok');
+  assert.deepEqual(
+    (await readdir(dir)).filter((f) => f.endsWith('.tmp')),
+    [],
+  );
+
+  // Non-transient errors (like EISDIR) fail immediately without retrying and remove the temp file.
+  let nonTransientAttempts = 0;
+  await assert.rejects(
+    writeAtomic(join(dir, 'fail.txt'), 'nope', async () => {
+      nonTransientAttempts++;
+      const err = new Error('simulated EISDIR') as NodeJS.ErrnoException;
+      err.code = 'EISDIR';
+      throw err;
+    }),
+    { code: 'EISDIR' },
+  );
+  assert.equal(nonTransientAttempts, 1);
+  assert.deepEqual(
+    (await readdir(dir)).filter((f) => f.endsWith('.tmp')),
+    [],
+  );
+
+  // Persistent transient errors stop after maxAttempts and propagate the error.
+  let exhaustedAttempts = 0;
+  await assert.rejects(
+    retryTransientFs(
+      async () => {
+        exhaustedAttempts++;
+        const err = new Error('persistent EBUSY') as NodeJS.ErrnoException;
+        err.code = 'EBUSY';
+        throw err;
+      },
+      { maxAttempts: 3, initialDelayMs: 1, maxDelayMs: 2 },
+    ),
+    { code: 'EBUSY' },
+  );
+  assert.equal(exhaustedAttempts, 3);
+
+  // Temp files stay in the destination directory with a bounded basename, even for long targets.
+  const seenTmp: string[] = [];
+  await writeAtomic(join(dir, 'x'.repeat(120)), 'ok', async (src, dest) => {
+    seenTmp.push(String(src));
+    await rename(src, dest);
+  });
+  assert.equal(seenTmp.length, 1);
+  assert.equal(dirname(seenTmp[0]!), dir);
+  assert.ok(basename(seenTmp[0]!).length < 64, seenTmp[0]);
+
+  if (process.platform !== 'win32') {
+    const longOut = await tempDir();
+    const result = await build({
+      items: [{ id: 'long', url: '/long', title: 'Long', text: 'Long', section: 's'.repeat(230) }],
+      outDir: longOut,
+      cacheDir: false,
+      provider: countingProvider(8),
+      dims: 8,
+    });
+    assert.equal(result.manifest.shards.length, 1);
+    const shardFiles = await readdir(join(longOut, 'shards'));
+    assert.equal(shardFiles.filter((f) => f.endsWith('.tmp')).length, 0);
+  }
 });

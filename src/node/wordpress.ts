@@ -380,6 +380,9 @@ async function embedPosts(
         `Provider returned ${vector.length} dims for post ${post.id}, expected ${provider.model.nativeDims}`,
       );
     }
+    if (!vector.every((x) => Number.isFinite(x))) {
+      throw new Error(`Provider returned a vector with a non-finite component for post ${post.id}`);
+    }
     return { id: post.id, hash: post.hash, vector: encodeVector(vector) };
   });
 }

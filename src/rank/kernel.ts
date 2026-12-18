@@ -59,7 +59,7 @@ export function createVectorStore(
   quantization: Quantization,
   prefer: 'wasm' | 'js' = 'wasm',
 ): VectorStore {
-  if (prefer === 'wasm' && quantization === 'int8' && dims % 16 === 0) {
+  if (prefer === 'wasm' && quantization === 'int8' && dims > 0 && dims % 16 === 0) {
     const exports = instantiate();
     if (exports) return new WasmStore(exports, dims);
   }
@@ -83,12 +83,11 @@ interface KernelExports {
 /** A fresh kernel instance, or `undefined` where WebAssembly SIMD can't run. */
 function instantiate(): KernelExports | undefined {
   try {
-    const W = globalThis.WebAssembly;
-    if (!W) return undefined;
     const bytes = Uint8Array.from(atob(KERNEL_WASM), (c) => c.charCodeAt(0));
     // Synchronous: the module is under 1 KB, well within what browsers compile on the main
     // thread. Fails without SIMD, or where a CSP forbids compiling WebAssembly.
-    return new W.Instance(new W.Module(bytes)).exports as unknown as KernelExports;
+    return new WebAssembly.Instance(new WebAssembly.Module(bytes))
+      .exports as unknown as KernelExports;
   } catch {
     return undefined;
   }
@@ -130,34 +129,34 @@ class WasmStore implements VectorStore {
   }
 
   dots(query: Float32Array, from: number, to: number, out: Float64Array, at = 0): void {
-    const n = to - from;
-    if (n <= 0) return;
-    const { dims, limit } = this;
-    const { buffer } = this.kernel.memory;
+    if (to <= from) return;
+    if (from < 0 || to > this.count) throw new RangeError();
+    const { dims, limit, loAt, outAt, rowsAt, kernel } = this;
+    const { buffer } = kernel.memory;
     // q ≈ (hi + lo / s2) / s1, with |hi| and |lo| at most `limit`.
     let max = 0;
     for (let d = 0; d < dims; d++) max = Math.max(max, Math.abs(query[d]!));
+    if (!Number.isFinite(max)) {
+      out.fill(NaN, at, at + to - from);
+      return;
+    }
     const s1 = max > 0 ? limit / max : 0;
     const s2 = 2 * limit;
     const hi = new Int16Array(buffer, 0, dims);
-    const lo = new Int16Array(buffer, this.loAt, dims);
+    const lo = new Int16Array(buffer, loAt, dims);
     for (let d = 0; d < dims; d++) {
       const x = query[d]! * s1;
       hi[d] = Math.round(x);
       lo[d] = Math.round((x - hi[d]!) * s2);
     }
     const scale = s1 > 0 ? 1 / s1 : 0;
-    this.kernel.dotsI8(
-      0,
-      this.loAt,
-      this.rowsAt + from * dims,
-      n,
-      dims,
-      this.outAt,
-      scale,
-      scale / s2,
-    );
-    out.set(new Float64Array(buffer, this.outAt, n), at);
+    while (from < to) {
+      const span = Math.min(MAX_SPAN, to - from);
+      kernel.dotsI8(0, loAt, rowsAt + from * dims, span, dims, outAt, scale, scale / s2);
+      out.set(new Float64Array(buffer, outAt, span), at);
+      from += span;
+      at += span;
+    }
   }
 
   row(row: number): Int8Array {

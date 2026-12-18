@@ -89,7 +89,7 @@ export function dwellWeight(seconds: number): number {
 }
 
 export interface Aggregate {
-  /** Sum of decayed weights. */
+  /** Sum of decayed implicit weights plus the latest explicit signal's weight, if any. */
   score: number;
   /** The latest explicit signal decides: `hide` means never shown again. */
   hidden: boolean;
@@ -97,7 +97,7 @@ export interface Aggregate {
   seen: boolean;
 }
 
-/** Sums each item's decayed signals: w × 0.5^(age / halfLife) for implicit kinds. */
+/** Sums each item's decayed implicit signals (w × 0.5^(age / halfLife)) plus its latest explicit signal. */
 export function aggregate(
   signals: readonly Signal[],
   now: number,
@@ -106,21 +106,25 @@ export function aggregate(
   const out = new Map<string, Aggregate>();
   const latestExplicit = new Map<string, Signal>();
   for (const s of signals) {
-    if (!EXPLICIT.has(s.kind) && !IMPLICIT.has(s.kind)) continue;
+    const explicit = EXPLICIT.has(s.kind);
+    if (!explicit && !IMPLICIT.has(s.kind)) continue;
     let agg = out.get(s.itemId);
     if (!agg) out.set(s.itemId, (agg = { score: 0, hidden: false, seen: false }));
-    if (EXPLICIT.has(s.kind)) {
-      agg.score += s.weight;
+    if (explicit) {
       if (s.kind === 'follow') agg.seen = true;
       const prev = latestExplicit.get(s.itemId);
       if (!prev || s.at >= prev.at) latestExplicit.set(s.itemId, s);
     } else {
       const ageDays = Math.max(0, now - s.at) / 86_400_000;
-      agg.score += s.weight * Math.pow(0.5, ageDays / halfLifeDays);
+      agg.score += s.weight * 0.5 ** (ageDays / halfLifeDays);
       agg.seen = true;
     }
   }
-  for (const [id, s] of latestExplicit) out.get(id)!.hidden = s.kind === 'hide';
+  for (const [id, s] of latestExplicit) {
+    const agg = out.get(id)!;
+    agg.score += s.weight;
+    agg.hidden = s.kind === 'hide';
+  }
   return out;
 }
 
@@ -153,36 +157,32 @@ export class MemoryStore implements SignalStore {
   private seq = 0;
   private state: SignalState = { paused: false };
 
-  add(signal: Signal): Promise<void> {
+  async add(signal: Signal): Promise<void> {
     this.signals.push({ ...signal, seq: ++this.seq });
-    return Promise.resolve();
   }
-  all(): Promise<Signal[]> {
-    return Promise.resolve(this.signals.map((s) => ({ ...s })));
+  async all(): Promise<Signal[]> {
+    return this.signals.map((s) => ({ ...s }));
   }
-  delete(seqs: readonly number[]): Promise<void> {
+  async delete(seqs: readonly number[]): Promise<void> {
     const set = new Set(seqs);
     this.signals = this.signals.filter((s) => !set.has(s.seq!));
-    return Promise.resolve();
   }
-  exists(): Promise<boolean> {
-    return Promise.resolve(this.signals.length > 0);
+  async exists(): Promise<boolean> {
+    return this.signals.length > 0;
   }
-  destroy(): Promise<void> {
+  async destroy(): Promise<void> {
     this.signals = [];
     this.state = { paused: false };
-    return Promise.resolve();
   }
-  getState(): Promise<SignalState> {
-    return Promise.resolve({ ...this.state });
+  async getState(): Promise<SignalState> {
+    return { ...this.state };
   }
-  setState(state: SignalState): Promise<void> {
+  async setState(state: SignalState): Promise<void> {
     this.state = { ...state };
-    return Promise.resolve();
   }
-  updateState(update: (state: SignalState) => SignalState): Promise<SignalState> {
+  async updateState(update: (state: SignalState) => SignalState): Promise<SignalState> {
     this.state = { ...update({ ...this.state }) };
-    return Promise.resolve({ ...this.state });
+    return { ...this.state };
   }
 }
 
@@ -229,16 +229,13 @@ export class IndexedDbStore implements SignalStore {
   }
 
   async getState(): Promise<SignalState> {
-    const row = await this.tx(
-      'meta',
-      'readonly',
-      (store) => store.get('state') as IDBRequest<(SignalState & { key: string }) | undefined>,
+    return compactState(
+      await this.tx(
+        'meta',
+        'readonly',
+        (store) => store.get('state') as IDBRequest<(SignalState & { key: string }) | undefined>,
+      ),
     );
-    return compactState({
-      paused: row?.paused ?? false,
-      lastSeen: row?.lastSeen,
-      previousVisit: row?.previousVisit,
-    });
   }
 
   async setState(state: SignalState): Promise<void> {
@@ -253,20 +250,10 @@ export class IndexedDbStore implements SignalStore {
     // The read and the write share one readwrite transaction: IndexedDB runs it alone.
     const read = store.get('state') as IDBRequest<(SignalState & { key: string }) | undefined>;
     read.onsuccess = () => {
-      const row = read.result;
-      next = update(
-        compactState({
-          paused: row?.paused ?? false,
-          lastSeen: row?.lastSeen,
-          previousVisit: row?.previousVisit,
-        }),
-      );
+      next = update(compactState(read.result));
       store.put({ key: 'state', ...next });
     };
-    await new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
-    });
+    await txDone(tx);
     return next!;
   }
 
@@ -291,7 +278,7 @@ export class IndexedDbStore implements SignalStore {
       open.onerror = () => {
         // A later call may try again (a blocked upgrade, a transient quota error).
         this.opening = undefined;
-        reject(open.error ?? new Error('IndexedDB open failed'));
+        reject(idbError(open.error));
       };
     });
     return this.opening;
@@ -304,24 +291,31 @@ export class IndexedDbStore implements SignalStore {
   ): Promise<T> {
     const db = await this.db();
     const tx = db.transaction(storeName, mode);
-    const result = request(run(tx.objectStore(storeName)));
-    await new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
-    });
-    return result;
+    return (await Promise.all([request(run(tx.objectStore(storeName))), txDone(tx)]))[0];
   }
 }
 
-function compactState(state: SignalState): SignalState {
-  if (state.lastSeen === undefined) delete state.lastSeen;
-  if (state.previousVisit === undefined) delete state.previousVisit;
+function idbError(error: DOMException | null): Error {
+  return error ?? new Error('IndexedDB failed');
+}
+
+function txDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(idbError(tx.error));
+  });
+}
+
+function compactState(row?: Partial<SignalState>): SignalState {
+  const state: SignalState = { paused: row?.paused ?? false };
+  if (row?.lastSeen !== undefined) state.lastSeen = row.lastSeen;
+  if (row?.previousVisit !== undefined) state.previousVisit = row.previousVisit;
   return state;
 }
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'));
+    req.onerror = () => reject(idbError(req.error));
   });
 }

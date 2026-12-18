@@ -199,7 +199,8 @@ in wp-admin, on publish and with a "Build index" button, so the editor stays res
 writes the same manifest and shards as the CLI, in `wp-content/uploads/hunch/`. It adds related
 posts after each post, a "For you" block and a block with the visitor's controls, with the
 consent setting of your choice ([ADR 0007](docs/adr/0007-wordpress-plugin.md)).
-`npm run wordpress:build` bundles the client into the plugin and writes `wordpress/hunch.zip`.
+`npm run wordpress:build` compiles the plugin's scripts and block metadata manifest, bundles the
+client into the plugin and writes `wordpress/hunch.zip`.
 
 For posts published or edited outside the block editor (WP-CLI, the REST API, imports, scheduled
 posts), you can embed from any machine with Node 24+ and `@huggingface/transformers` without
@@ -322,7 +323,7 @@ embeds only pages that are new or changed since the cached ones. In CI, restore 
 
 ```yaml
 - run: npm ci
-- uses: actions/cache@v4
+- uses: actions/cache@v6
   with:
     path: node_modules/.cache/hunch
     key: hunch-${{ github.run_id }}

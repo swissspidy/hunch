@@ -56,7 +56,9 @@ async function sitemapUrls(
   ) as Node;
   const index = doc.sitemapindex as Node | undefined;
   if (index) {
-    const nested = ((index.sitemap as Node[] | undefined) ?? []).map((s) => String(s.loc));
+    const nested = ((index.sitemap as Node[] | undefined) ?? [])
+      .map(locOf)
+      .filter((loc): loc is string => loc !== undefined);
     const found: { loc: string; lastmod?: string }[] = [];
     // Stop fetching child sitemaps once the limit is met.
     for (const loc of nested) {
@@ -67,9 +69,16 @@ async function sitemapUrls(
   }
   const set = doc.urlset as Node | undefined;
   if (!set) throw new Error(`${url} is not a sitemap`);
-  return ((set.url as Node[] | undefined) ?? []).map((u) =>
-    compact({ loc: String(u.loc), lastmod: u.lastmod ? String(u.lastmod) : undefined }),
-  );
+  return ((set.url as Node[] | undefined) ?? []).flatMap((u) => {
+    const loc = locOf(u);
+    return loc ? [compact({ loc, lastmod: u.lastmod ? String(u.lastmod) : undefined })] : [];
+  });
+}
+
+function locOf(node: Node): string | undefined {
+  if (node.loc === undefined || node.loc === null) return undefined;
+  const loc = String(node.loc).trim();
+  return loc || undefined;
 }
 
 /**
@@ -77,18 +86,32 @@ async function sitemapUrls(
  * article meta tags, text from `<article>`, `<main>` or `<body>`. The id is the URL.
  */
 export function parsePage(url: string, html: string, lastmod?: string): CatalogItem {
-  const meta = (name: string): string | undefined => {
-    const re = new RegExp(
-      `<meta\\s[^>]*(?:property|name)=["']${name}["'][^>]*content=["']([^"']*)["']|<meta\\s[^>]*content=["']([^"']*)["'][^>]*(?:property|name)=["']${name}["']`,
-      'i',
-    );
-    const m = re.exec(html);
-    const value = m?.[1] ?? m?.[2];
-    return value === undefined ? undefined : decodeEntities(value);
-  };
-  const tags = [
-    ...html.matchAll(/<meta\s[^>]*property=["']article:tag["'][^>]*content=["']([^"']*)["']/gi),
-  ].map((m) => decodeEntities(m[1]!));
+  const metaValues = new Map<string, string>();
+  const tags: string[] = [];
+  for (const attrs of metaTagAttrs(html)) {
+    let prop: string | undefined;
+    let name: string | undefined;
+    let content: string | undefined;
+    for (const attr of attrs.matchAll(
+      /(?<=^|[\s"'])([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g,
+    )) {
+      const key = attr[1]!.toLowerCase();
+      const value = attr[2] ?? attr[3]!;
+      if (key === 'property' && prop === undefined) prop = value.toLowerCase();
+      else if (key === 'name' && name === undefined) name = value.toLowerCase();
+      else if (key === 'content' && content === undefined) content = value;
+    }
+    if (content === undefined) continue;
+    const decoded = decodeEntities(content);
+    if (prop !== undefined) {
+      if (!metaValues.has(prop)) metaValues.set(prop, decoded);
+      if (prop === 'article:tag') tags.push(decoded);
+    }
+    if (name !== undefined && !metaValues.has(name)) {
+      metaValues.set(name, decoded);
+    }
+  }
+  const meta = (name: string): string | undefined => metaValues.get(name.toLowerCase());
   const title =
     meta('og:title') ?? htmlToText(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '');
   const body =
@@ -108,4 +131,36 @@ export function parsePage(url: string, html: string, lastmod?: string): CatalogI
     date: date ? isoDate(date) : undefined,
     image: meta('og:image'),
   });
+}
+
+/**
+ * Extracts the raw attribute slice of every `<meta ...>` tag in a single linear pass, ignoring
+ * `<` and `>` inside quoted attribute values and stopping at an unquoted `<` for unclosed tags.
+ */
+function metaTagAttrs(html: string): string[] {
+  const out: string[] = [];
+  const open = /<meta(?=\s)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = open.exec(html)) !== null) {
+    const start = match.index + 5;
+    let quote = '';
+    let i = start;
+    for (; i < html.length; i++) {
+      const ch = html[i]!;
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        out.push(html.slice(start, i));
+        break;
+      } else if (ch === '<') {
+        // Unclosed <meta before the next tag: let the next iteration inspect it.
+        i--;
+        break;
+      }
+    }
+    open.lastIndex = i + 1;
+  }
+  return out;
 }

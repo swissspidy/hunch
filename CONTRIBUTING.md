@@ -20,7 +20,7 @@ node bin/hunch.js --help      # the CLI, from the sources
 
 | Command                | What it checks                                                                                                                                        |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run typecheck`    | TypeScript 7 over `src`, `test` and `scripts`                                                                                                         |
+| `npm run typecheck`    | TypeScript 7 over `src`, `test`, `scripts`, `eval` and `wordpress/hunch/src`                                                                          |
 | `npm run lint`         | oxlint (type-aware) and knip (unused files, exports, dependencies)                                                                                    |
 | `npm run format:check` | oxfmt (`npm run format` fixes it)                                                                                                                     |
 | `npm test`             | Unit tests in `test/unit`                                                                                                                             |
@@ -66,8 +66,11 @@ vendor/bin/phpcs                # WordPress coding standards
 ```
 
 `npm test` also runs the PHP encoder against the Node build, byte for byte, when `php` is
-installed. `npm run wordpress:build` bundles the client into the plugin and writes
-`wordpress/hunch.zip`.
+installed. The plugin's browser scripts live in `wordpress/hunch/src/` (TypeScript and TSX,
+type-checked with `wordpress/hunch/tsconfig.json`), and block metadata lives in
+`wordpress/hunch/blocks/<slug>/block.json`. `npm run wordpress:build` compiles the scripts into
+`wordpress/hunch/assets/*.js`, generates `wordpress/hunch/blocks/blocks-manifest.php`, bundles the
+client (`hunch.global.js`) and writes `wordpress/hunch.zip`.
 
 To try the plugin in WordPress without Docker, start a local site with
 [WordPress Playground](https://wordpress.github.io/wordpress-playground/) through `wp-env`, from
@@ -83,7 +86,7 @@ Then go to Settings → Hunch → **Build index**. The browser downloads Embeddi
 (about 300 MB; a private window can't cache it). WP-Cron doesn't run by itself in Playground,
 so after you publish or update a post in the editor, the files under
 `wp-content/uploads/hunch/` are rewritten once you open `/wp-cron.php`, at least 30 seconds
-after the editor said the post is in the index (the rewrite is scheduled that far ahead), or
+after the editor said the vector was saved (the rewrite is scheduled that far ahead), or
 right away with **Build index**.
 
 ## The demo's embeddings

@@ -151,9 +151,11 @@ export async function createQueryEmbedder(
 
   const cache = new Map<string, Promise<Float32Array>>();
   const cacheSize = options.cacheSize ?? 100;
+  let disposing: Promise<void> | undefined;
   return {
     model: model.id,
     embed(query) {
+      if (disposing) return Promise.reject(new Error('Hunch: query embedder has been disposed'));
       const text = input(query);
       let vector = cache.get(text);
       if (!vector) {
@@ -170,6 +172,14 @@ export async function createQueryEmbedder(
       }
       return vector;
     },
-    dispose,
+    dispose() {
+      if (!disposing) {
+        cache.clear();
+        disposing = (async () => {
+          await dispose();
+        })();
+      }
+      return disposing;
+    },
   };
 }

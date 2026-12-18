@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "hunch/related",
+  "title": "Related posts (Hunch)",
+  "category": "widgets",
+  "icon": "list-view",
+  "description": "Posts similar to this one, ranked in the reader’s browser.",
+  "attributes": {
+    "count": {
+      "type": "number",
+      "default": 0
+    },
+    "heading": {
+      "type": "string",
+      "default": ""
+    },
+    "headingLevel": {
+      "type": "number",
+      "default": 2
+    },
+    "showImage": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "usesContext": ["postId"],
+  "supports": {
+    "html": false
+  },
+  "textdomain": "hunch",
+  "editorScript": "hunch-blocks",
+  "style": "hunch"
+}

@@ -36,7 +36,7 @@ what the components need from the page.
   one visit adds up to at most 2 however often the tab is hidden.
 - **A followed item counts as seen.** The visitor already knows it, so "for you" leaves it out
   like a viewed item unless `includeSeen` is set. Of an item's follow and hide signals, the
-  latest decides whether it is hidden.
+  latest decides whether it is hidden and is the only one whose weight counts toward `s_i`.
 - **Pruning** (2,000 signals, 180 days for implicit signals) runs on the first write of each
   page load. Explicit signals are pruned last.
 - `pause()` and `resume()` set `paused` in the `meta` store. While paused nothing is recorded,

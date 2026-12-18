@@ -24,8 +24,11 @@ export function normalizeItem(raw: unknown, index: number): CatalogItem {
     throw new Error(`${where} (${id}): tags must be an array of strings`);
   }
   const popularity = item.popularity;
-  if (popularity !== undefined && typeof popularity !== 'number') {
-    throw new Error(`${where} (${id}): popularity must be a number`);
+  if (
+    popularity !== undefined &&
+    (typeof popularity !== 'number' || !Number.isFinite(popularity))
+  ) {
+    throw new Error(`${where} (${id}): popularity must be a finite number`);
   }
   return compact({
     id,

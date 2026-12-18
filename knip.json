@@ -13,7 +13,14 @@
     "scripts/*.ts",
     "test/**/*.test.ts",
     "eval/download-mind.ts",
-    "test/fixtures/astro/src/**/*.astro"
+    "test/fixtures/astro/src/**/*.astro",
+    "wordpress/hunch/src/blocks.tsx",
+    "wordpress/hunch/src/controls.ts",
+    "wordpress/hunch/src/editor.ts",
+    "wordpress/hunch/src/embed.ts",
+    "wordpress/hunch/src/embed-worker.ts",
+    "wordpress/hunch/src/index.ts",
+    "wordpress/hunch/src/globals.d.ts"
   ],
   "ignoreBinaries": ["php"],
   "project": [
@@ -22,6 +29,7 @@
     "test/**/*.ts",
     "test/fixtures/astro/src/**/*.astro",
     "bin/*.js",
-    "eval/**/*.ts"
+    "eval/**/*.ts",
+    "wordpress/hunch/src/**/*.{ts,tsx}"
   ]
 }

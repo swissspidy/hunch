@@ -6,7 +6,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   MANIFEST_FORMAT,
@@ -19,7 +19,7 @@ import {
 } from '../format/manifest.ts';
 import { encodeShard } from '../format/shard.ts';
 import { truncate } from '../rank/vector.ts';
-import { EmbeddingCache } from './cache.ts';
+import { EmbeddingCache, retryTransientFs, writeAtomic } from './cache.ts';
 import { documentInput, type EmbeddingProvider } from './providers/types.ts';
 import { compact } from './sources/feed.ts';
 import type { CatalogItem } from './types.ts';
@@ -155,7 +155,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       while (names.has(base)) base += '_';
       names.add(base);
       const file = `${base}.${sha256.slice(0, 12)}.hunch`;
-      await writeFile(join(shardDir, file), bytes);
+      await writeAtomic(join(shardDir, file), bytes);
       shards.push({
         url: `shards/${file}`,
         section,
@@ -193,8 +193,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         : sections,
     shards,
   };
-  await writeFile(`${manifestPath}.tmp`, `${JSON.stringify(manifest, null, 2)}\n`);
-  await rename(`${manifestPath}.tmp`, manifestPath);
+  await writeAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
   // Remove shards neither manifest names: clients holding the previous one can still load it.
   const keep = new Set(
@@ -203,8 +202,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const removed: string[] = [];
   for (const file of await readdir(shardDir)) {
     if (file.endsWith('.hunch') && !keep.has(file)) {
-      await rm(join(shardDir, file));
-      removed.push(file);
+      if (await pruneShard(shardDir, file, manifestPath)) removed.push(file);
     }
   }
   return {
@@ -302,9 +300,38 @@ function publishedItem(item: CatalogItem, prior: number): ShardItem {
 
 async function readManifest(path: string): Promise<Manifest | undefined> {
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as Manifest;
+    const raw = await retryTransientFs(() => readFile(path, 'utf8'), { maxAttempts: 4 });
+    return JSON.parse(raw) as Manifest;
   } catch {
     return undefined;
+  }
+}
+
+async function pruneShard(shardDir: string, file: string, manifestPath: string): Promise<boolean> {
+  const path = join(shardDir, file);
+  let attempt = 0;
+  try {
+    return await retryTransientFs(
+      async () => {
+        if (++attempt > 1) {
+          // Before retrying after a transient lock error, verify another build did not make this
+          // shard live in the meantime.
+          const current = await readManifest(manifestPath);
+          if (
+            !Array.isArray(current?.shards) ||
+            current.shards.some((s) => s.url.replace(/^shards\//, '') === file)
+          ) {
+            return false;
+          }
+        }
+        await unlink(path);
+        return true;
+      },
+      { maxAttempts: 4 },
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
   }
 }
 

@@ -7,9 +7,10 @@
  * `count` records of [32-byte key][dims float32].
  */
 
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { ModelInfo } from '../format/manifest.ts';
 
 const MAGIC = 0x43434e48; // "HNCC"
@@ -74,8 +75,7 @@ export class EmbeddingCache {
       for (let d = 0; d < dims; d++, offset += 4) out.writeFloatLE(v[d]!, offset);
     }
     await mkdir(join(this.file, '..'), { recursive: true });
-    await writeFile(`${this.file}.tmp`, out);
-    await rename(`${this.file}.tmp`, this.file);
+    await writeAtomic(this.file, out);
   }
 
   private async read(file: string): Promise<void> {
@@ -92,6 +92,12 @@ export class EmbeddingCache {
     }
     if (data.readUInt32LE(8) !== dims) return; // A different model shape: start over.
     const count = data.readUInt32LE(12);
+    const expected = HEADER + count * (32 + dims * 4);
+    if (data.length !== expected) {
+      throw new Error(
+        `${file} is truncated or corrupt (expected ${expected} bytes, got ${data.length})`,
+      );
+    }
     let offset = HEADER;
     for (let i = 0; i < count; i++) {
       const key = data.toString('hex', offset, offset + 32);
@@ -117,4 +123,50 @@ export function inputHash(
 
 function slug(text: string): string {
   return text.replace(/[^a-zA-Z0-9._-]+/g, '_');
+}
+
+const TRANSIENT_FS_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+function isTransientFsError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code !== undefined && TRANSIENT_FS_ERRORS.has(code);
+}
+
+/**
+ * Retries an async filesystem operation on transient Windows NTFS lock errors
+ * (`EPERM`, `EBUSY`, `EACCES`) with bounded exponential backoff.
+ */
+export async function retryTransientFs<T>(
+  op: () => Promise<T>,
+  options?: { maxAttempts?: number; initialDelayMs?: number; maxDelayMs?: number },
+): Promise<T> {
+  const maxAttempts = options?.maxAttempts ?? 10;
+  const initialDelayMs = options?.initialDelayMs ?? 5;
+  const maxDelayMs = options?.maxDelayMs ?? 100;
+  let delay = initialDelayMs;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await op();
+    } catch (error) {
+      if (attempt >= maxAttempts || !isTransientFsError(error)) throw error;
+      await sleep(delay);
+      delay = Math.min(delay * 2, maxDelayMs);
+    }
+  }
+}
+
+/** Writes `data` to `path` via a unique temp file and atomic rename, retrying transient lock errors. */
+export async function writeAtomic(
+  path: string,
+  data: Uint8Array | string,
+  renameFn: typeof rename = rename,
+): Promise<void> {
+  const tmp = join(dirname(path), `hunch.${process.pid}.${randomBytes(8).toString('hex')}.tmp`);
+  try {
+    await writeFile(tmp, data);
+    await retryTransientFs(() => renameFn(tmp, path));
+  } catch (error) {
+    await retryTransientFs(() => rm(tmp, { force: true }), { maxAttempts: 4 }).catch(() => {});
+    throw error;
+  }
 }

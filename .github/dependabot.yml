@@ -13,6 +13,9 @@ updates:
       # oxlint's type-aware rules come from oxlint-tsgolint: update them together.
       oxc:
         patterns: ['oxlint', 'oxlint-tsgolint', 'oxfmt']
+      # WordPress packages are released together; update them in one PR.
+      wordpress:
+        patterns: ['@wordpress/*']
       dependencies:
         dependency-type: production
         update-types: [minor, patch]
@@ -24,6 +27,9 @@ updates:
       # update it deliberately, with the browser.
       - dependency-name: playwright-core
         update-types: [version-update:semver-minor]
+      # Matches the React 18 runtime WordPress bundles; bump when WordPress upgrades React.
+      - dependency-name: '@types/react'
+        update-types: [version-update:semver-major]
 
   # TypeDoc for the API reference. TypeScript stays on 6: TypeDoc needs its compiler API,
   # which TypeScript 7 doesn't have.
@@ -39,6 +45,16 @@ updates:
     ignore:
       - dependency-name: typescript
         update-types: [version-update:semver-major]
+
+  - package-ecosystem: composer
+    directory: /wordpress/hunch
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      wordpress-php:
+        patterns: ['*']
 
   - package-ecosystem: github-actions
     directories: ['/', '/.github/actions/*']
