@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { inputHash } from '../../src/node/cache.ts';
 import { hashProvider } from '../../src/node/providers/hash.ts';
 import { EMBEDDING_GEMMA } from '../../src/node/providers/transformers.ts';
+import { embedJson } from '../../src/node/wordpress.ts';
 import { tempDir } from '../helpers.ts';
 
 const exec = promisify(execFile);
@@ -877,4 +878,28 @@ test('hunch wp-sync falls back to ?rest_route= on plain-permalink sites', async 
       await assert.rejects(runCli(['wp-sync', '--site', site], env), /Refusing redirect/);
     },
   );
+});
+
+test('embedJson rejects vectors with non-finite components (NaN or Infinity)', async () => {
+  const post = makePost(42, 'title: Test | text: Body');
+  const raw = JSON.stringify([post]);
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    await assert.rejects(
+      embedJson(raw, {
+        provider: 'hash',
+        overrides: {},
+        log: () => {},
+        resolveProvider: () =>
+          Promise.resolve({
+            model: HASH_768.model,
+            embed: () => {
+              const v = new Float32Array(HASH_768.model.nativeDims);
+              v[0] = bad;
+              return Promise.resolve([v]);
+            },
+          }),
+      }),
+      /non-finite component for post 42/,
+    );
+  }
 });

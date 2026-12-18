@@ -48,7 +48,12 @@ function hunch_uninstall_site() {
 		}
 	}
 	foreach ( $catalogs as $catalog ) {
-		$files = array( $catalog . '/manifest.json', $catalog . '/manifest.json.tmp' );
+		$files = array( $catalog . '/manifest.json' );
+		foreach ( hunch_uninstall_entries( $catalog ) as $name ) {
+			if ( '.tmp' === substr( $name, -4 ) ) {
+				$files[] = $catalog . '/' . $name;
+			}
+		}
 		foreach ( hunch_uninstall_entries( $catalog . '/shards' ) as $name ) {
 			if ( '.hunch' === substr( $name, -6 ) || '.tmp' === substr( $name, -4 ) ) {
 				$files[] = $catalog . '/shards/' . $name;
@@ -63,7 +68,7 @@ function hunch_uninstall_site() {
 		if ( $catalog !== $dir ) {
 			@rmdir( $catalog ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- best effort.
 		}
-	}
+	}//end foreach
 	if ( is_file( $dir . '/.htaccess' ) ) {
 		wp_delete_file( $dir . '/.htaccess' );
 	}

@@ -7,6 +7,8 @@
   "ignorePatterns": [
     "dist/**",
     "demo/dist/**",
+    "site/dist/**",
+    "docs/api/node_modules/**",
     "wordpress/hunch/vendor/**",
     "wordpress/hunch/assets/hunch.global.js"
   ],

@@ -143,7 +143,9 @@ export function transformersProvider(options: TransformersOptions = {}): Embeddi
       return out;
     },
     async dispose() {
-      if (loaded) await (await loaded).model.dispose?.();
+      if (!loaded) return;
+      const instance = await loaded.catch(() => undefined);
+      await instance?.model.dispose?.();
     },
   };
 }
