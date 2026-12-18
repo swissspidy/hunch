@@ -65,10 +65,12 @@ export class HunchForYouElement extends SlotsElement {
     n: number,
     fallback: readonly string[],
   ): Promise<Recommendation[] | null> {
-    this.#consented = await hunch.consented();
+    const run = this.run;
+    const consented = await hunch.consented();
+    if (run !== this.run) return null;
+    this.#consented = consented;
     // Without consent or stored signals the fallback stays, so no shards need to be fetched.
-    const signals = this.#consented ? (await hunch.export()).signals : [];
-    if (!signals.length) return null;
+    if (!consented || !(await hunch.export()).signals.length || run !== this.run) return null;
     const recommendations = await hunch.recommend({
       n,
       sections: listAttr(this, 'sections'),
@@ -76,11 +78,19 @@ export class HunchForYouElement extends SlotsElement {
       exclude: listAttr(this, 'exclude'),
       includeSeen: this.hasAttribute('include-seen'),
     });
+    // Re-check consent after ranking: it may have been withdrawn while signals or shards loaded.
+    const still = await hunch.consented();
+    if (run !== this.run) return null;
+    this.#consented = still;
+    if (!still) return null;
     if (recommendations.some((r) => r.why.confidence > 0)) return recommendations;
-    // No profile yet, but an item the visitor hid must not stay in the fallback: show the
-    // site's own order without it instead, checking signals directly without fetching shards.
-    const agg = aggregate(signals, 0, 1);
-    return fallback.some((id) => agg.get(id)?.hidden) ? recommendations : null;
+    // No profile yet, but an item the visitor hid must not stay in the fallback: re-read signals
+    // after ranking (without fetching shards) so a concurrent hide or withdrawal is honored, and
+    // drop any item hidden since ranking read the store.
+    const agg = aggregate((await hunch.export()).signals, 0, 1);
+    return fallback.some((id) => agg.get(id)?.hidden)
+      ? recommendations.filter((r) => !agg.get(r.id)?.hidden)
+      : null;
   }
 
   protected rendered(recommendations: Recommendation[] | null): void {
@@ -132,8 +142,10 @@ export class HunchForYouElement extends SlotsElement {
         if (!recorded) return;
         // Later clicks on its button, until the list replaces it, only rank again.
         this.#stored.add(id);
-        if (click === this.#clicks) this.focusAfter = index;
-        this.refresh();
+        if (this.isConnected) {
+          if (click === this.#clicks) this.focusAfter = index;
+          this.refresh();
+        }
         const announce = this.querySelector<HTMLElement>('[data-hunch-announce]');
         if (announce) {
           announce.textContent = '';

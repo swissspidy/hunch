@@ -40,6 +40,8 @@ export abstract class SlotsElement extends Base {
   protected run = 0;
   /** The slot to focus after the next replacement (a button in it removed its item). */
   protected focusAfter: number | undefined;
+  #connection = 0;
+  #cancelBlur: (() => void) | undefined;
 
   /**
    * Ranks `n` items, or returns `null` to show the server-rendered fallback (whose item ids
@@ -60,6 +62,9 @@ export abstract class SlotsElement extends Base {
   /** @internal Custom element lifecycle, called by the browser. */
   disconnectedCallback(): void {
     this.run++;
+    this.#connection++;
+    this.focusAfter = undefined;
+    this.#cancelBlur?.();
   }
 
   /** @internal Custom element lifecycle, called by the browser. */
@@ -70,6 +75,7 @@ export abstract class SlotsElement extends Base {
   /** Ranks again (after a signal changed, for example). */
   refresh(): void {
     const run = ++this.run;
+    this.#cancelBlur?.();
     this.dataset.hunchState = 'loading';
     const go = (): void => {
       if (run === this.run && this.isConnected) void this.#update(run);
@@ -81,11 +87,37 @@ export abstract class SlotsElement extends Base {
   /** Adjusts a slot's copy after it was filled with `rec` (undefined: the fallback item). */
   protected decorate?(slot: HTMLElement, rec: Recommendation | undefined): void;
 
-  /** Runs once after the slots have been replaced for `run`, before `hunch:ready`. */
+  /** Runs once after the slots have been replaced for `run`, before restoring focus and `hunch:ready`. */
   protected rendered?(recommendations: Recommendation[] | null, run: number): void;
 
   /** A click inside a slot: a button the subclass handles, or a link (recorded as `click`). */
   protected onSlotClick?(target: Element, slot: HTMLElement, index: number): boolean;
+
+  /** Resolves once no slot holds focus, or once `run` is superseded or the element disconnects. */
+  async #blurred(run: number): Promise<void> {
+    while (run === this.run && this.isConnected) {
+      // The focused element itself, also inside open shadow roots (activeElement is their host).
+      let focused = document.activeElement;
+      while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+      if (!this.contains(focused?.closest('[data-hunch-slot]') ?? null)) return;
+      // Focus leaves (focusout), or the focused slot is removed: Firefox fires no focusout then.
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
+          observer.disconnect();
+          this.removeEventListener('focusout', done);
+          if (this.#cancelBlur === done) this.#cancelBlur = undefined;
+          resolve();
+        };
+        const observer = new MutationObserver(done);
+        this.#cancelBlur = done;
+        this.addEventListener('focusout', done);
+        observer.observe(this, { childList: true, subtree: true });
+      });
+      if (run !== this.run || !this.isConnected) return;
+      // Focus may be moving to another slot: look again once it has landed.
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+  }
 
   async #update(run: number): Promise<void> {
     const slots = [...this.querySelectorAll<HTMLElement>('[data-hunch-slot]')];
@@ -95,22 +127,26 @@ export abstract class SlotsElement extends Base {
       originals.set(slot, orig);
       return orig;
     });
-    // This run's focus request: dropped if the run fails, handed on if a newer run replaces it.
+    // This run's focus request: dropped if the run fails or disconnects, handed on if a newer
+    // run replaces it within the same connection.
+    const connection = this.#connection;
     const focus = this.focusAfter;
     this.focusAfter = undefined;
     const stale = (): boolean => {
       if (run === this.run && this.isConnected) return false;
-      this.focusAfter ??= focus;
+      if (connection === this.#connection && this.isConnected) this.focusAfter ??= focus;
       return true;
     };
     try {
       if (!slots.length) throw new Error(`<${this.localName}> has no [data-hunch-slot]`);
       const fallback = sources.map((slot) => slot.dataset.hunchId!).filter(Boolean);
-      const recommendations = await this.recommend(await hunchOf(this), slots.length, fallback);
+      const hunch = await hunchOf(this);
+      if (stale()) return;
+      const recommendations = await this.recommend(hunch, slots.length, fallback);
       if (stale()) return;
       // Replacing the slot that holds focus would drop focus to the page: wait until it leaves,
       // unless the replacement moves focus itself.
-      if (focus === undefined) await blurred(this);
+      if (focus === undefined) await this.#blurred(run);
       if (stale()) return;
       // The same slot's link, or the nearest shown one's.
       let focusTarget: HTMLElement | undefined;
@@ -132,11 +168,13 @@ export abstract class SlotsElement extends Base {
           }
         }
       });
-      if (focusTarget) linkOf(focusTarget)?.focus();
-      // focus() fires handlers synchronously; they may refresh or detach the list.
-      // Do not hand the already-consumed focus request back to the next run.
-      if (run !== this.run || !this.isConnected) return;
+      // Commit metadata describing the installed slots before focus() runs synchronous handlers
+      // that may inspect it, start another refresh, or detach the list.
       this.rendered?.(recommendations, run);
+      if (focusTarget) linkOf(focusTarget)?.focus();
+      // Do not overwrite a newer run's state, emit a stale impression, or hand the
+      // already-consumed focus request back to the next run.
+      if (run !== this.run || !this.isConnected) return;
       this.dataset.hunchState = 'ready';
       emit(this, 'ready', { recommendations: recommendations ?? [] });
     } catch (error) {
@@ -187,11 +225,16 @@ export function emit(el: Element, name: string, detail: unknown, bubbles?: boole
   el.dispatchEvent(new CustomEvent(`hunch:${name}`, { bubbles, detail }));
 }
 
-export function hunchOf(el: Element): Promise<Hunch> {
-  const manifest =
+export function manifestOf(el: Element): string | undefined {
+  return (
     el.getAttribute('manifest') ??
-    (globalThis as { HunchConfig?: HunchConfig }).HunchConfig?.manifest;
-  if (!manifest) return Promise.reject(new Error(`<${el.localName}> needs a manifest`));
+    (globalThis as { HunchConfig?: HunchConfig }).HunchConfig?.manifest
+  );
+}
+
+export async function hunchOf(el: Element): Promise<Hunch> {
+  const manifest = manifestOf(el);
+  if (!manifest) throw new Error(`<${el.localName}> needs a manifest`);
   return Hunch.shared(manifest);
 }
 
@@ -211,31 +254,10 @@ export function numAttr(el: Element, name: string): number | undefined {
   return isFinite(n) ? n : undefined;
 }
 
-/** Resolves once no slot holds focus: at once, unless one does. */
-async function blurred(el: HTMLElement): Promise<void> {
-  for (;;) {
-    // The focused element itself, also inside open shadow roots (activeElement is their host).
-    let focused = document.activeElement;
-    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
-    if (!el.contains(focused?.closest('[data-hunch-slot]') ?? null)) return;
-    // Focus leaves (focusout), or the focused slot is removed: Firefox fires no focusout then.
-    await new Promise<void>((resolve) => {
-      const done = (): void => {
-        observer.disconnect();
-        el.removeEventListener('focusout', done);
-        resolve();
-      };
-      const observer = new MutationObserver(done);
-      el.addEventListener('focusout', done);
-      observer.observe(el, { childList: true, subtree: true });
-    });
-    // Focus may be moving to another slot: look again once it has landed.
-    await new Promise((resolve) => setTimeout(resolve));
-  }
-}
-
 function linkOf(slot: HTMLElement): HTMLElement | null {
-  return slot.matches('a') ? slot : slot.querySelector<HTMLElement>('[data-hunch-href], a');
+  return slot.matches('a')
+    ? slot
+    : (slot.querySelector<HTMLElement>('[data-hunch-href]') ?? slot.querySelector('a'));
 }
 
 function fill(slot: HTMLElement, rec: Recommendation): void {

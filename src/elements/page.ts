@@ -1,4 +1,4 @@
-import { Base, hunchOf } from './slots.ts';
+import { Base, hunchOf, manifestOf } from './slots.ts';
 
 /**
  * `<hunch-page>`: records that the visitor viewed an item, and how long they stayed (with
@@ -10,23 +10,45 @@ import { Base, hunchOf } from './slots.ts';
  */
 export class HunchPageElement extends Base {
   #stop: (() => void) | undefined;
+  #key: string | undefined;
 
   /** @internal Custom element lifecycle, called by the browser. */
   static observedAttributes = ['item', 'manifest'];
 
   /** @internal Custom element lifecycle, called by the browser. */
   connectedCallback(): void {
-    this.disconnectedCallback();
     const item = this.getAttribute('item');
-    if (!item) return;
+    const manifest = manifestOf(this);
+    let url = '';
+    try {
+      if (manifest) url = new URL(manifest, globalThis.location?.href).href;
+    } catch {
+      // Invalid manifest URL: stop any active observation.
+    }
+    // Resolved URLs cannot contain NUL (percent-encoded to %00), so this key cannot collide.
+    const key = item && url ? `${url}\0${item}` : undefined;
+    if (key && key === this.#key) return;
+    this.disconnectedCallback();
+    if (!key) return;
+    this.#key = key;
     let stopped = false;
     this.#stop = () => (stopped = true);
-    hunchOf(this).then(
-      (hunch) => {
-        if (!stopped) this.#stop = hunch.observe(item);
-      },
-      () => {},
-    );
+    void hunchOf(this)
+      .then((hunch) => {
+        if (stopped) return;
+        if (!this.isConnected) {
+          this.#key = this.#stop = undefined;
+          return;
+        }
+        const stop = hunch.observe(item!);
+        // A synchronous consent hook inside observe() may have disconnected or restarted us.
+        if (stopped) stop();
+        else this.#stop = stop;
+      })
+      .catch(() => {
+        // Allow a later attribute change or reconnect to retry after a failed setup.
+        if (!stopped) this.#key = this.#stop = undefined;
+      });
   }
 
   /** @internal Custom element lifecycle, called by the browser. */
@@ -37,6 +59,6 @@ export class HunchPageElement extends Base {
   /** @internal Custom element lifecycle, called by the browser. */
   disconnectedCallback(): void {
     this.#stop?.();
-    this.#stop = undefined;
+    this.#key = this.#stop = undefined;
   }
 }

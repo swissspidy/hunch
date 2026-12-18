@@ -211,14 +211,17 @@ const fakeDocument = {
 const origGlobals = {
   HTMLElement: globalThis.HTMLElement,
   document: globalThis.document,
+  location: globalThis.location,
   MutationObserver: globalThis.MutationObserver,
   requestIdleCallback: globalThis.requestIdleCallback,
   Summarizer: (globalThis as { Summarizer?: unknown }).Summarizer,
+  HunchConfig: (globalThis as { HunchConfig?: unknown }).HunchConfig,
 };
 
 Object.assign(globalThis, {
   HTMLElement: FakeElement,
   document: fakeDocument,
+  location: { href: 'https://example.com/' },
   MutationObserver: FakeMutationObserver,
   requestIdleCallback: undefined,
 });
@@ -227,7 +230,9 @@ const { HunchForYouElement } = await import('../../src/elements/for-you.ts');
 const { HunchRelatedElement } = await import('../../src/elements/related.ts');
 const { HunchDigestElement } = await import('../../src/elements/digest.ts');
 const { HunchPageElement } = await import('../../src/elements/page.ts');
-const { numAttr } = await import('../../src/elements/slots.ts');
+const { hunchOf, numAttr } = await import('../../src/elements/slots.ts');
+
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 after(() => {
   Object.assign(globalThis, origGlobals);
@@ -410,6 +415,96 @@ test('F11: <hunch-for-you> checks hidden fallback items from signals without fet
     .filter((s) => !s.hidden)
     .map((s) => s.dataset.hunchId);
   assert.deepEqual(shown, ['food-2']);
+});
+
+test('F11: <hunch-for-you> keeps fallback when consent is withdrawn before ranking finishes', async () => {
+  const origShared = Hunch.shared;
+  let consented = true;
+  const coldStart = makeRec({
+    id: 'other-1',
+    title: 'Cold Start',
+    why: { ...makeRec({ id: 'other-1' }).why, confidence: 0, similarityShare: 0 },
+  });
+  Hunch.shared = async () =>
+    ({
+      consented: async () => consented,
+      export: async () => ({
+        signals: consented ? [{ itemId: 'fb-1', kind: 'hide', weight: -5, at: 1 }] : [],
+      }),
+      recommend: async () => {
+        // Consent is withdrawn after the initial export captured the hide.
+        consented = false;
+        return [coldStart];
+      },
+    }) as unknown as Hunch;
+
+  try {
+    const el = new HunchForYouElement() as unknown as FakeElement &
+      InstanceType<typeof HunchForYouElement>;
+    el.localName = 'hunch-for-you';
+    el.setAttribute('manifest', 'http://site/f11-withdraw.json');
+    el.append(makeSlot('fb-1', 'Fallback 1'));
+    el.setConnected(true);
+
+    const ready = waitEvent(el, 'hunch:ready');
+    el.connectedCallback();
+    await ready;
+
+    assert.equal(el.querySelector('[data-hunch-slot]')?.dataset.hunchId, 'fb-1');
+    assert.equal(el.querySelector('[data-hunch-hide]')?.hidden, true);
+    assert.equal(el.dataset.hunchPersonalized, 'false');
+  } finally {
+    Hunch.shared = origShared;
+  }
+});
+
+test('F11: <hunch-for-you> honors a hide saved after the initial export', async () => {
+  const origShared = Hunch.shared;
+  const zeroConf = (id: string): Recommendation =>
+    makeRec({ id, title: id, why: { ...makeRec({ id }).why, confidence: 0, similarityShare: 0 } });
+  let signals = [{ itemId: 'unrelated', kind: 'hide', weight: -5, at: 1 }];
+  let hideDuringRecommend = true;
+  Hunch.shared = async () =>
+    ({
+      consented: async () => true,
+      export: async () => ({ signals: [...signals] }),
+      recommend: async () => {
+        if (hideDuringRecommend) {
+          // Another tab saves a hide before ranking reads the store.
+          signals = [...signals, { itemId: 'fb-1', kind: 'hide', weight: -5, at: 2 }];
+          return [zeroConf('fb-2')];
+        }
+        // Another tab saves a hide after ranking read the store, before the post-rank export.
+        signals = [...signals, { itemId: 'fb-1', kind: 'hide', weight: -5, at: 2 }];
+        return [zeroConf('fb-1'), zeroConf('fb-2')];
+      },
+    }) as unknown as Hunch;
+
+  try {
+    for (const beforeRank of [true, false]) {
+      signals = [{ itemId: 'unrelated', kind: 'hide', weight: -5, at: 1 }];
+      hideDuringRecommend = beforeRank;
+      const el = new HunchForYouElement() as unknown as FakeElement &
+        InstanceType<typeof HunchForYouElement>;
+      el.localName = 'hunch-for-you';
+      el.setAttribute('manifest', `http://site/f11-race-${beforeRank}.json`);
+      el.append(makeSlot('fb-1', 'Fallback 1'), makeSlot('fb-2', 'Fallback 2'));
+      el.setConnected(true);
+
+      const ready = waitEvent(el, 'hunch:ready');
+      el.connectedCallback();
+      await ready;
+
+      const shown = el
+        .querySelectorAll('[data-hunch-slot]')
+        .filter((s) => !s.hidden)
+        .map((s) => s.dataset.hunchId);
+      assert.deepEqual(shown, ['fb-2'], `beforeRank=${beforeRank}`);
+      assert.equal(el.dataset.hunchPersonalized, 'false');
+    }
+  } finally {
+    Hunch.shared = origShared;
+  }
 });
 
 // --- F12 (M3): $ replacement patterns in <hunch-for-you> because template ---
@@ -647,24 +742,37 @@ test('F13: SlotsElement preserves fallback order when a slot is prepended', asyn
 test('F13: SlotsElement rechecks render generation after restoring focus', async () => {
   const origShared = Hunch.shared;
   const hidden = new Set<string>();
+  let dropPersonalization = false;
   Hunch.shared = async () =>
     ({
       consented: async () => true,
-      export: async () => ({ signals: [{ itemId: 'seed', kind: 'view', weight: 1, at: 1 }] }),
+      export: async () => ({
+        signals: dropPersonalization
+          ? [{ itemId: 'fb-1', kind: 'hide', weight: -5, at: 1 }]
+          : [{ itemId: 'seed', kind: 'view', weight: 1, at: 1 }],
+      }),
       recommend: async (opts: { sections?: string[] }) => {
         if (opts.sections?.[0] === 'Tech') return [makeRec({ id: 'tech-1', title: 'Tech 1' })];
-        return ['a', 'b', 'c']
-          .filter((id) => !hidden.has(id))
-          .map((id) => makeRec({ id, title: id }));
+        const items = ['a', 'b', 'c'].filter((id) => !hidden.has(id));
+        return items.map((id) =>
+          dropPersonalization
+            ? makeRec({
+                id,
+                title: id,
+                why: { ...makeRec({ id }).why, confidence: 0, similarityShare: 0 },
+              })
+            : makeRec({ id, title: id }),
+        );
       },
-      record: async (_kind: string, id: string) => {
-        hidden.add(id);
+      record: async (kind: string, id: string) => {
+        if (kind === 'hide') hidden.add(id);
         return true;
       },
     }) as unknown as Hunch;
 
   try {
-    // 1. A focusin handler that detaches the list suppresses rendered() and hunch:ready.
+    // 1. A focusin handler that detaches the list suppresses hunch:ready and leaves state loading,
+    //    while metadata already reflects the installed replacement slots.
     const el = new HunchForYouElement() as unknown as FakeElement &
       InstanceType<typeof HunchForYouElement>;
     el.localName = 'hunch-for-you';
@@ -675,17 +783,20 @@ test('F13: SlotsElement rechecks render generation after restoring focus', async
     const init = waitEvent(el, 'hunch:ready');
     el.connectedCallback();
     await init;
+    assert.equal(el.dataset.hunchPersonalized, 'true');
 
+    dropPersonalization = true;
     let readyAfterDetach = 0;
+    let personalizedInFocus: string | undefined;
     el.addEventListener('hunch:ready', () => readyAfterDetach++);
     const detached = new Promise<void>((resolve) => {
       el.addEventListener('focusin', () => {
+        personalizedInFocus = el.dataset.hunchPersonalized;
         el.setConnected(false);
         el.disconnectedCallback();
         resolve();
       });
     });
-    el.dataset.hunchPersonalized = 'sentinel';
 
     const hide = waitEvent(el, 'hunch:hide');
     el.dispatchEvent({
@@ -700,11 +811,13 @@ test('F13: SlotsElement rechecks render generation after restoring focus', async
     assert.equal(el.isConnected, false);
     assert.equal(readyAfterDetach, 0);
     assert.equal(el.dataset.hunchState, 'loading');
-    assert.equal(el.dataset.hunchPersonalized, 'sentinel');
+    assert.equal(personalizedInFocus, 'false');
 
-    // 2. A focusin handler that starts a new refresh cancels the old commit and does not
-    //    inherit the already-consumed focus request (so the new run waits for focus to leave).
+    // 2. A focusin handler that starts a new refresh cancels the old ready event and does not
+    //    inherit the already-consumed focus request (so the new run waits for focus to leave),
+    //    while clicks on the newly installed cards report their own personalization state.
     hidden.clear();
+    dropPersonalization = false;
     fakeDocument.activeElement = null;
     const el2 = new HunchForYouElement() as unknown as FakeElement &
       InstanceType<typeof HunchForYouElement>;
@@ -716,7 +829,9 @@ test('F13: SlotsElement rechecks render generation after restoring focus', async
     const init2 = waitEvent(el2, 'hunch:ready');
     el2.connectedCallback();
     await init2;
+    assert.equal(el2.dataset.hunchPersonalized, 'true');
 
+    dropPersonalization = true;
     const readyIds: string[][] = [];
     el2.addEventListener('hunch:ready', (ev) => {
       const recs = (ev as CustomEvent<{ recommendations: Recommendation[] }>).detail
@@ -745,9 +860,23 @@ test('F13: SlotsElement rechecks render generation after restoring focus', async
     await new Promise((r) => setTimeout(r, 20));
 
     assert.equal(triggered, true);
-    // Old run did not commit, and new run is waiting for focus to leave (focusAfter was consumed).
+    // Old run did not emit ready, and new run is waiting for focus to leave (focusAfter consumed).
     assert.deepEqual(readyIds, []);
     assert.equal(el2.dataset.hunchState, 'loading');
+    // Installed unpersonalized cards must not be attributed as personalized while waiting.
+    assert.equal(el2.dataset.hunchPersonalized, 'false');
+    let clickPersonalized: boolean | undefined;
+    el2.addEventListener(
+      'hunch:click',
+      (ev) =>
+        (clickPersonalized = (ev as CustomEvent<{ personalized: boolean }>).detail.personalized),
+    );
+    el2.dispatchEvent({
+      type: 'click',
+      target: el2.querySelector('[data-hunch-title]')!,
+      preventDefault() {},
+    } as unknown as Event);
+    assert.equal(clickPersonalized, false);
 
     const nextReady = waitEvent(el2, 'hunch:ready');
     fakeDocument.activeElement = null;
@@ -756,6 +885,7 @@ test('F13: SlotsElement rechecks render generation after restoring focus', async
 
     assert.deepEqual(readyIds, [['tech-1']]);
     assert.equal(el2.dataset.hunchState, 'ready');
+    assert.equal(el2.dataset.hunchPersonalized, 'true');
     assert.equal(fakeDocument.activeElement, null, 'consumed focus request must not re-focus');
   } finally {
     fakeDocument.activeElement = null;
@@ -763,7 +893,155 @@ test('F13: SlotsElement rechecks render generation after restoring focus', async
   }
 });
 
-test('F13: blurred() removes focusout listener when MutationObserver resolves first', async () => {
+test('F13: SlotsElement keeps pending focusAfter within the connection that created it', async () => {
+  const origShared = Hunch.shared;
+  const hidden = new Set<string>();
+  let holdNext = false;
+  let releaseHeld: (() => void) | undefined;
+  let heldStarted: (() => void) | undefined;
+  Hunch.shared = async () =>
+    ({
+      consented: async () => true,
+      export: async () => ({ signals: [{ itemId: 'seed', kind: 'view', weight: 1, at: 1 }] }),
+      recommend: async () => {
+        if (holdNext) {
+          holdNext = false;
+          await new Promise<void>((resolve) => {
+            releaseHeld = resolve;
+            heldStarted?.();
+          });
+        }
+        return ['a', 'b', 'c']
+          .filter((id) => !hidden.has(id))
+          .map((id) => makeRec({ id, title: id }));
+      },
+      record: async (_kind: string, id: string) => {
+        hidden.add(id);
+        return true;
+      },
+    }) as unknown as Hunch;
+
+  try {
+    const el = new HunchForYouElement() as unknown as FakeElement &
+      InstanceType<typeof HunchForYouElement>;
+    el.localName = 'hunch-for-you';
+    el.setAttribute('manifest', 'http://site/f13-focus-conn.json');
+    el.append(makeSlot('fb-1', 'FB 1'), makeSlot('fb-2', 'FB 2'));
+    el.setConnected(true);
+
+    const init = waitEvent(el, 'hunch:ready');
+    el.connectedCallback();
+    await init;
+
+    // 1. Disconnect while a hide refresh is in flight; release after disconnect, then reconnect.
+    holdNext = true;
+    const started = new Promise<void>((r) => (heldStarted = r));
+    el.dispatchEvent({
+      type: 'click',
+      target: el.querySelector('[data-hunch-hide]')!,
+      preventDefault() {},
+    } as unknown as Event);
+    await started;
+
+    el.setConnected(false);
+    el.disconnectedCallback();
+    fakeDocument.activeElement = null;
+    releaseHeld!();
+    await flush();
+
+    el.setConnected(true);
+    const reconnected = waitEvent(el, 'hunch:ready');
+    el.connectedCallback();
+    await reconnected;
+    assert.equal(fakeDocument.activeElement, null, 'stale focus request must not cross disconnect');
+
+    // 2. Disconnect before the scheduled hide refresh even begins.
+    const hide2 = waitEvent(el, 'hunch:hide');
+    el.dispatchEvent({
+      type: 'click',
+      target: el.querySelector('[data-hunch-hide]')!,
+      preventDefault() {},
+    } as unknown as Event);
+    await hide2;
+    el.setConnected(false);
+    el.disconnectedCallback();
+    el.setConnected(true);
+    const reconnected2 = waitEvent(el, 'hunch:ready');
+    el.connectedCallback();
+    await reconnected2;
+    assert.equal(fakeDocument.activeElement, null, 'queued focus request must clear on disconnect');
+
+    // 3. A newer refresh in the SAME connection still inherits the pending focus request.
+    hidden.clear();
+    const reset = waitEvent(el, 'hunch:ready');
+    el.refresh();
+    await reset;
+
+    holdNext = true;
+    const started3 = new Promise<void>((r) => (heldStarted = r));
+    el.dispatchEvent({
+      type: 'click',
+      target: el.querySelector('[data-hunch-hide]')!,
+      preventDefault() {},
+    } as unknown as Event);
+    await started3;
+
+    const release3 = releaseHeld!;
+    const superseded = waitEvent(el, 'hunch:ready');
+    el.refresh();
+    release3();
+    await superseded;
+    assert.equal(
+      fakeDocument.activeElement,
+      el.querySelector('[data-hunch-slot]')!.querySelector('a'),
+    );
+  } finally {
+    fakeDocument.activeElement = null;
+    Hunch.shared = origShared;
+  }
+});
+
+test('F13: SlotsElement skips recommend() if disconnected during manifest lookup', async () => {
+  const origShared = Hunch.shared;
+  let releaseClient!: (hunch: Hunch) => void;
+  let lookupStarted!: () => void;
+  let relatedCalls = 0;
+  Hunch.shared = () =>
+    new Promise<Hunch>((resolve) => {
+      releaseClient = resolve;
+      lookupStarted();
+    });
+
+  try {
+    const el = new HunchRelatedElement() as unknown as FakeElement &
+      InstanceType<typeof HunchRelatedElement>;
+    el.localName = 'hunch-related';
+    el.setAttribute('manifest', 'http://site/f13-lookup.json');
+    el.setAttribute('item', 'p1');
+    el.append(makeSlot('fb-1', 'Fallback'));
+    el.setConnected(true);
+
+    const started = new Promise<void>((r) => (lookupStarted = r));
+    el.connectedCallback();
+    await started;
+
+    el.setConnected(false);
+    el.disconnectedCallback();
+    releaseClient({
+      related: async () => {
+        relatedCalls++;
+        return [makeRec({ id: 'rec-1' })];
+      },
+    } as unknown as Hunch);
+    await flush();
+
+    assert.equal(relatedCalls, 0);
+  } finally {
+    Hunch.shared = origShared;
+  }
+});
+
+test('F13: blurred() cleans up on MutationObserver, refresh, and disconnect', async () => {
   const origShared = Hunch.shared;
   Hunch.shared = async () =>
     ({
@@ -784,20 +1062,43 @@ test('F13: blurred() removes focusout listener when MutationObserver resolves fi
     slot.querySelector('a')!.focus();
     observers.length = 0;
 
-    const ready = waitEvent(el, 'hunch:ready');
     el.connectedCallback();
     await new Promise((r) => setTimeout(r, 15));
 
     assert.equal(el.listeners.get('focusout')?.size, 1);
     assert.equal(observers.length, 1);
 
-    // Simulate MutationObserver firing (e.g. focused node removed in Firefox without focusout).
+    // A new refresh cancels the previous blur wait instead of stacking listeners/observers.
+    el.refresh();
+    assert.equal(observers[0]!.disconnected, true);
+    assert.equal(el.listeners.get('focusout')?.size ?? 0, 0);
+
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(observers.length, 2);
+    assert.equal(el.listeners.get('focusout')?.size, 1);
+
+    // Disconnecting cancels the active blur wait and does not install another after a timer tick.
+    el.setConnected(false);
+    el.disconnectedCallback();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(observers[1]!.disconnected, true);
+    assert.equal(el.listeners.get('focusout')?.size ?? 0, 0);
+    assert.equal(observers.length, 2);
+
+    // Reconnect and resolve via MutationObserver (e.g. focused node removed in Firefox).
+    el.setConnected(true);
+    const ready = waitEvent(el, 'hunch:ready');
+    el.connectedCallback();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(observers.length, 3);
+    assert.equal(el.listeners.get('focusout')?.size, 1);
+
     fakeDocument.activeElement = null;
-    observers[0]!.cb();
+    observers[2]!.cb();
     await ready;
 
     assert.equal(el.listeners.get('focusout')?.size ?? 0, 0, 'focusout listener must be removed');
-    assert.equal(observers[0]!.disconnected, true);
+    assert.equal(observers[2]!.disconnected, true);
   } finally {
     fakeDocument.activeElement = null;
     Hunch.shared = origShared;
@@ -823,52 +1124,120 @@ test('F13: numAttr returns undefined for non-finite or blank attributes', () => 
 
 // --- F14 (L6 + S3): HunchPageElement observedAttributes & SlotsElement.onClick link guard ---
 
-test('F14: HunchPageElement observes item/manifest changes and stops old observation', async () => {
+test('F14: hunchOf rejects invalid manifest URLs instead of throwing synchronously', async () => {
+  const el = new FakeElement('hunch-page');
+  el.setAttribute('manifest', 'http://[');
+  await assert.rejects(hunchOf(el as unknown as Element), TypeError);
+});
+
+test('F14: HunchPageElement observes item/manifest changes, deduplicates, and retries failures', async () => {
   assert.deepEqual(HunchPageElement.observedAttributes, ['item', 'manifest']);
 
   const origShared = Hunch.shared;
   const observed: string[] = [];
   const stopped: string[] = [];
-  Hunch.shared = async (manifest: string) =>
-    ({
+  let failNext = false;
+  let disconnectInObserve = false;
+  let el!: FakeElement & InstanceType<typeof HunchPageElement>;
+  Hunch.shared = async (manifest: string) => {
+    if (failNext) {
+      failNext = false;
+      throw new Error('network error');
+    }
+    return {
       observe: (item: string) => {
         const key = `${manifest}:${item}`;
         observed.push(key);
+        if (disconnectInObserve) {
+          disconnectInObserve = false;
+          el.setConnected(false);
+          el.disconnectedCallback();
+        }
         return () => stopped.push(key);
       },
-    }) as unknown as Hunch;
+    } as unknown as Hunch;
+  };
 
   try {
-    const el = new HunchPageElement() as unknown as FakeElement &
-      InstanceType<typeof HunchPageElement>;
+    el = new HunchPageElement() as unknown as FakeElement & InstanceType<typeof HunchPageElement>;
     el.localName = 'hunch-page';
     el.setAttribute('manifest', '/m1.json');
     el.setAttribute('item', 'post-1');
     el.setConnected(true);
 
     el.connectedCallback();
-    await Promise.resolve();
+    await flush();
+    assert.deepEqual(observed, ['/m1.json:post-1']);
+    assert.deepEqual(stopped, []);
+
+    // Equivalent absolute manifest URL keeps the active observation.
+    el.setAttribute('manifest', 'https://example.com/m1.json');
+    el.attributeChangedCallback('manifest', '/m1.json', 'https://example.com/m1.json');
+    await flush();
+    assert.deepEqual(observed, ['/m1.json:post-1']);
+    assert.deepEqual(stopped, []);
+
+    // Removing manifest when HunchConfig.manifest resolves to the same URL keeps it too.
+    (globalThis as { HunchConfig?: unknown }).HunchConfig = { manifest: '/m1.json' };
+    el.removeAttribute('manifest');
+    el.attributeChangedCallback('manifest', 'https://example.com/m1.json', null);
+    await flush();
     assert.deepEqual(observed, ['/m1.json:post-1']);
     assert.deepEqual(stopped, []);
 
     // SPA navigation changes `item` while connected.
     el.setAttribute('item', 'post-2');
     el.attributeChangedCallback('item', 'post-1', 'post-2');
-    await Promise.resolve();
+    await flush();
     assert.deepEqual(stopped, ['/m1.json:post-1']);
     assert.deepEqual(observed, ['/m1.json:post-1', '/m1.json:post-2']);
+
+    // Invalid manifest URL stops the active observation without throwing synchronously.
+    el.setAttribute('manifest', 'http://[');
+    assert.doesNotThrow(() => el.attributeChangedCallback('manifest', null, 'http://['));
+    await flush();
+    assert.deepEqual(stopped, ['/m1.json:post-1', '/m1.json:post-2']);
+
+    // Failed setup allows retrying the same effective manifest URL and item.
+    failNext = true;
+    el.setAttribute('manifest', '/m2.json');
+    el.attributeChangedCallback('manifest', 'http://[', '/m2.json');
+    await flush();
+    assert.equal(observed.length, 2);
+
+    el.setAttribute('manifest', 'https://example.com/m2.json');
+    el.attributeChangedCallback('manifest', '/m2.json', 'https://example.com/m2.json');
+    await flush();
+    assert.deepEqual(observed, [
+      '/m1.json:post-1',
+      '/m1.json:post-2',
+      'https://example.com/m2.json:post-2',
+    ]);
 
     // Disconnecting stops the active observation.
     el.setConnected(false);
     el.disconnectedCallback();
-    assert.deepEqual(stopped, ['/m1.json:post-1', '/m1.json:post-2']);
+    assert.deepEqual(stopped, [
+      '/m1.json:post-1',
+      '/m1.json:post-2',
+      'https://example.com/m2.json:post-2',
+    ]);
 
     // Changing attribute while disconnected does not observe.
     el.setAttribute('item', 'post-3');
     el.attributeChangedCallback('item', 'post-2', 'post-3');
-    await Promise.resolve();
-    assert.deepEqual(observed, ['/m1.json:post-1', '/m1.json:post-2']);
+    await flush();
+    assert.equal(observed.length, 3);
+
+    // If observe() synchronously disconnects the element, its returned cleanup runs immediately.
+    disconnectInObserve = true;
+    el.setConnected(true);
+    el.connectedCallback();
+    await flush();
+    assert.equal(observed.at(-1), 'https://example.com/m2.json:post-3');
+    assert.equal(stopped.at(-1), 'https://example.com/m2.json:post-3');
   } finally {
+    (globalThis as { HunchConfig?: unknown }).HunchConfig = origGlobals.HunchConfig;
     Hunch.shared = origShared;
   }
 });
@@ -881,6 +1250,8 @@ test('F14: SlotsElement.onClick attributes only links to the recommendation dest
       related: async () => [
         makeRec({ id: 'rec-1', title: 'Rec 1', url: 'https://example.com/1' }),
         makeRec({ id: 'rec-2', title: 'Rec 2', url: 'javascript:alert(1)' }),
+        makeRec({ id: 'rec-3', title: 'Rec 3', url: 'https://example.com/3' }),
+        makeRec({ id: 'rec-4', title: 'Rec 4', url: 'https://example.com/4' }),
       ],
       record: async (kind: string, id: string) => {
         recorded.push([kind, id]);
@@ -913,7 +1284,33 @@ test('F14: SlotsElement.onClick attributes only links to the recommendation dest
     byline2.setAttribute('data-byline', '');
     card2.append(byline2);
 
-    el.append(card1, card2);
+    // Card 3: author link precedes an explicit [data-hunch-href] primary link.
+    const card3 = new FakeElement('li');
+    card3.setAttribute('data-hunch-slot', '');
+    card3.setAttribute('data-hunch-id', 'fb-3');
+    const byline3 = new FakeElement('a');
+    byline3.setAttribute('href', '/authors/linus');
+    byline3.setAttribute('data-byline', '');
+    const primary3 = new FakeElement('a');
+    primary3.setAttribute('data-hunch-href', '');
+    primary3.setAttribute('href', '/posts/fb-3');
+    const title3 = new FakeElement('span');
+    title3.setAttribute('data-hunch-title', '');
+    title3.textContent = 'Fallback 3';
+    primary3.append(title3);
+    card3.append(byline3, primary3);
+
+    // Card 4: the slot itself is an <a>.
+    const card4 = new FakeElement('a');
+    card4.setAttribute('data-hunch-slot', '');
+    card4.setAttribute('data-hunch-id', 'fb-4');
+    card4.setAttribute('href', '/posts/fb-4');
+    const title4 = new FakeElement('span');
+    title4.setAttribute('data-hunch-title', '');
+    title4.textContent = 'Fallback 4';
+    card4.append(title4);
+
+    el.append(card1, card2, card3, card4);
     el.setConnected(true);
 
     const ready = waitEvent(el, 'hunch:ready');
@@ -927,8 +1324,15 @@ test('F14: SlotsElement.onClick attributes only links to the recommendation dest
       el.dispatchEvent({ type: 'click', target, preventDefault() {} } as unknown as Event);
     };
 
-    const [slot1, slot2] = el.querySelectorAll('[data-hunch-slot]');
+    const [slot1, slot2, slot3, slot4] = el.querySelectorAll('[data-hunch-slot]');
     assert.equal(slot2!.querySelector('a')!.hasAttribute('href'), false);
+    // [data-hunch-href] was updated, leaving the earlier byline link intact.
+    assert.equal(slot3!.querySelector('[data-byline]')!.getAttribute('href'), '/authors/linus');
+    assert.equal(
+      slot3!.querySelector('[data-hunch-href]')!.getAttribute('href'),
+      'https://example.com/3',
+    );
+    assert.equal(slot4!.getAttribute('href'), 'https://example.com/4');
 
     // Non-link clicks, secondary byline links, and anchors without an href are all ignored.
     click(slot1!.querySelector('[data-hunch-because]')!);
@@ -937,6 +1341,7 @@ test('F14: SlotsElement.onClick attributes only links to the recommendation dest
     click(slot1!.querySelector('[data-empty]')!);
     click(slot2!.querySelector('[data-hunch-title]')!);
     click(slot2!.querySelector('[data-byline]')!);
+    click(slot3!.querySelector('[data-byline]')!);
     await new Promise((r) => setTimeout(r, 5));
     assert.deepEqual(clicks, []);
     assert.deepEqual(recorded, []);
@@ -944,18 +1349,39 @@ test('F14: SlotsElement.onClick attributes only links to the recommendation dest
     // Clicking the primary link or an equivalent relative link to the same destination records it.
     click(slot1!.querySelector('[data-hunch-title]')!);
     click(slot1!.querySelector('[data-more]')!);
+    click(slot3!.querySelector('[data-hunch-title]')!);
+    click(slot4!.querySelector('[data-hunch-title]')!);
     await new Promise((r) => setTimeout(r, 5));
-    const expected = {
+    const expected1 = {
       id: 'rec-1',
       url: 'https://example.com/1',
       position: 1,
       list: 'hunch-related',
       personalized: false,
     };
-    assert.deepEqual(clicks, [expected, expected]);
+    assert.deepEqual(clicks, [
+      expected1,
+      expected1,
+      {
+        id: 'rec-3',
+        url: 'https://example.com/3',
+        position: 3,
+        list: 'hunch-related',
+        personalized: false,
+      },
+      {
+        id: 'rec-4',
+        url: 'https://example.com/4',
+        position: 4,
+        list: 'hunch-related',
+        personalized: false,
+      },
+    ]);
     assert.deepEqual(recorded, [
       ['click', 'rec-1'],
       ['click', 'rec-1'],
+      ['click', 'rec-3'],
+      ['click', 'rec-4'],
     ]);
   } finally {
     Hunch.shared = origShared;
