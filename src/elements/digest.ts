@@ -1,6 +1,6 @@
 import type { Hunch, Recommendation } from '../client/index.ts';
 import { summarize } from '../digest/summarize.ts';
-import { SlotsElement } from './slots.ts';
+import { emit, listAttr, numAttr, SlotsElement } from './slots.ts';
 
 /**
  * `<hunch-digest>`: what is new since the visitor's last visit, in server-rendered slots,
@@ -26,49 +26,37 @@ import { SlotsElement } from './slots.ts';
  */
 export class HunchDigestElement extends SlotsElement {
   /** The summary element's server-rendered text, put back on every refresh. */
-  private placeholder: string | undefined;
+  #placeholder: string | undefined;
 
   /** @internal Custom element lifecycle, called by the browser. */
-  static get observedAttributes(): string[] {
-    return ['manifest', 'sections', 'diversity'];
-  }
+  static observedAttributes = ['manifest', 'sections', 'diversity', 'context'];
 
-  protected async recommend(
-    hunch: Hunch,
-    n: number,
-    _fallback: readonly string[],
-    run: number,
-  ): Promise<Recommendation[] | null> {
+  protected async recommend(hunch: Hunch, n: number): Promise<Recommendation[] | null> {
     const recommendations = await hunch.sinceLastVisit({
       n,
-      sections: this.list('sections'),
-      diversity: this.number('diversity'),
+      sections: listAttr(this, 'sections'),
+      diversity: numAttr(this, 'diversity'),
     });
-    // A newer refresh owns the element now.
-    if (run !== this.run) return recommendations;
-    this.dataset.hunchNew = String(recommendations.length);
-    this.dataset.hunchSummarized = 'false';
-    const target = this.querySelector<HTMLElement>('[data-hunch-summary]');
-    if (target) {
-      // An earlier summary describes earlier items: start from the server's text again.
-      this.placeholder ??= target.textContent;
-      target.textContent = this.placeholder;
-    }
-    if (recommendations.length === 0) return null;
-    void this.summarize(recommendations, run);
-    return recommendations;
+    return recommendations.length ? recommendations : null;
   }
 
-  private async summarize(recommendations: Recommendation[], run: number): Promise<void> {
+  protected rendered(recommendations: Recommendation[] | null, run: number): void {
+    const items = recommendations ?? [];
+    this.dataset.hunchNew = String(items.length);
+    this.dataset.hunchSummarized = 'false';
+    this.dataset.hunchPersonalized = String(items.some((r) => r.why.confidence > 0));
     const target = this.querySelector<HTMLElement>('[data-hunch-summary]');
     if (!target) return;
-    const summary = await summarize(recommendations, {
-      sharedContext: this.getAttribute('context') ?? undefined,
-    });
-    // Only the current refresh's summary: an older one would describe other items.
-    if (run !== this.run || !summary || !this.isConnected) return;
-    target.textContent = summary;
-    this.dataset.hunchSummarized = 'true';
-    this.dispatchEvent(new CustomEvent('hunch:summary', { detail: { summary } }));
+    // An earlier summary describes earlier items: start from the server's text again.
+    target.textContent = this.#placeholder ??= target.textContent;
+    void summarize(items, { sharedContext: this.getAttribute('context') ?? undefined }).then(
+      (summary) => {
+        // Only the current refresh's summary: an older one would describe other items.
+        if (run !== this.run || !summary || !this.isConnected) return;
+        target.textContent = summary;
+        this.dataset.hunchSummarized = 'true';
+        emit(this, 'summary', { summary });
+      },
+    );
   }
 }

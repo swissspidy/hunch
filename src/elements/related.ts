@@ -1,5 +1,5 @@
 import type { Hunch, Recommendation } from '../client/index.ts';
-import { SlotsElement } from './slots.ts';
+import { listAttr, numAttr, SlotsElement } from './slots.ts';
 
 /**
  * `<hunch-related>`: related items in server-rendered slots. Uses no visitor data. When the item
@@ -18,18 +18,16 @@ import { SlotsElement } from './slots.ts';
  */
 export class HunchRelatedElement extends SlotsElement {
   /** @internal Custom element lifecycle, called by the browser. */
-  static get observedAttributes(): string[] {
-    return ['item', 'manifest', 'sections', 'diversity'];
-  }
+  static observedAttributes = ['manifest', 'sections', 'diversity', 'item', 'section'];
 
   protected async recommend(hunch: Hunch, n: number): Promise<Recommendation[] | null> {
     const item = this.getAttribute('item');
     if (!item) throw new Error('<hunch-related> needs an item');
     const recommendations = await hunch.related(item, {
       n,
+      sections: this.getAttribute('sections') === 'same' ? 'same' : listAttr(this, 'sections'),
+      diversity: numAttr(this, 'diversity'),
       sectionHint: this.getAttribute('section') ?? undefined,
-      sections: this.getAttribute('sections') === 'same' ? 'same' : this.list('sections'),
-      diversity: this.number('diversity'),
     });
     // No results (for example, a newly published post not in the manifest yet): keep the fallback
     // instead of hiding every slot.

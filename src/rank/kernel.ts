@@ -100,30 +100,30 @@ class WasmStore implements VectorStore {
   readonly kind = 'wasm';
   readonly quantization = 'int8';
   count = 0;
-  private readonly kernel: KernelExports;
+  readonly #kernel: KernelExports;
   readonly dims: number;
   /** The query as two int16 vectors (hi at 0), then the output (MAX_SPAN × f64), then the rows. */
-  private readonly loAt: number;
-  private readonly outAt: number;
-  private readonly rowsAt: number;
+  readonly #loAt: number;
+  readonly #outAt: number;
+  readonly #rowsAt: number;
   /** Largest |hi| and |lo| that keep a row's i32 sum in range: 128 · limit · dims < 2^31. */
-  private readonly limit: number;
-  private view: Int8Array | undefined;
+  readonly #limit: number;
+  #view: Int8Array | undefined;
 
   constructor(kernel: KernelExports, dims: number) {
-    this.kernel = kernel;
+    this.#kernel = kernel;
     this.dims = dims;
-    this.loAt = dims * 2;
-    this.outAt = dims * 4;
-    this.rowsAt = this.outAt + MAX_SPAN * 8;
-    this.limit = Math.min(32767, Math.floor((2 ** 31 - 1) / (128 * dims)));
-    this.reserve(0);
+    this.#loAt = dims * 2;
+    this.#outAt = dims * 4;
+    this.#rowsAt = this.#outAt + MAX_SPAN * 8;
+    this.#limit = Math.min(32767, Math.floor((2 ** 31 - 1) / (128 * dims)));
+    this.#reserve(0);
   }
 
   append(vectors: Int8Array | Float32Array, rows: number): number {
     const first = this.count;
-    this.reserve(first + rows);
-    this.rows().set(vectors.subarray(0, rows * this.dims), first * this.dims);
+    this.#reserve(first + rows);
+    this.#rows().set(vectors.subarray(0, rows * this.dims), first * this.dims);
     this.count += rows;
     return first;
   }
@@ -131,7 +131,12 @@ class WasmStore implements VectorStore {
   dots(query: Float32Array, from: number, to: number, out: Float64Array, at = 0): void {
     if (to <= from) return;
     if (from < 0 || to > this.count) throw new RangeError();
-    const { dims, limit, loAt, outAt, rowsAt, kernel } = this;
+    const { dims } = this;
+    const limit = this.#limit;
+    const loAt = this.#loAt;
+    const outAt = this.#outAt;
+    const rowsAt = this.#rowsAt;
+    const kernel = this.#kernel;
     const { buffer } = kernel.memory;
     // q ≈ (hi + lo / s2) / s1, with |hi| and |lo| at most `limit`.
     let max = 0;
@@ -160,23 +165,23 @@ class WasmStore implements VectorStore {
   }
 
   row(row: number): Int8Array {
-    return this.rows().subarray(row * this.dims, (row + 1) * this.dims);
+    return this.#rows().subarray(row * this.dims, (row + 1) * this.dims);
   }
 
   dot(query: Float32Array, row: number): number {
-    return dotAt(query, this.rows(), row * this.dims, this.dims);
+    return dotAt(query, this.#rows(), row * this.dims, this.dims);
   }
 
   /** A view of the rows, renewed when the memory grows (growing detaches the old buffer). */
-  private rows(): Int8Array {
-    const { buffer } = this.kernel.memory;
-    if (this.view?.buffer !== buffer) this.view = new Int8Array(buffer, this.rowsAt);
-    return this.view;
+  #rows(): Int8Array {
+    const { buffer } = this.#kernel.memory;
+    if (this.#view?.buffer !== buffer) this.#view = new Int8Array(buffer, this.#rowsAt);
+    return this.#view;
   }
 
-  private reserve(rows: number): void {
-    const { memory } = this.kernel;
-    const needed = this.rowsAt + rows * this.dims;
+  #reserve(rows: number): void {
+    const { memory } = this.#kernel;
+    const needed = this.#rowsAt + rows * this.dims;
     const size = memory.buffer.byteLength;
     // Grow by at least half again, so appending shard by shard stays linear.
     if (needed > size) memory.grow(Math.ceil((Math.max(needed, size * 1.5) - size) / PAGE));
@@ -186,7 +191,7 @@ class WasmStore implements VectorStore {
 class JsStore implements VectorStore {
   readonly kind = 'js';
   count = 0;
-  private data: Int8Array | Float32Array;
+  #data: Int8Array | Float32Array;
 
   readonly dims: number;
   readonly quantization: Quantization;
@@ -194,36 +199,37 @@ class JsStore implements VectorStore {
   constructor(dims: number, quantization: Quantization) {
     this.dims = dims;
     this.quantization = quantization;
-    this.data = this.allocate(1024 * dims);
+    this.#data = this.#allocate(1024 * dims);
   }
 
   append(vectors: Int8Array | Float32Array, rows: number): number {
     const first = this.count;
     const needed = (first + rows) * this.dims;
-    if (needed > this.data.length) {
-      const grown = this.allocate(Math.max(needed, this.data.length * 1.5));
-      grown.set(this.data.subarray(0, first * this.dims));
-      this.data = grown;
+    if (needed > this.#data.length) {
+      const grown = this.#allocate(Math.max(needed, this.#data.length * 1.5));
+      grown.set(this.#data.subarray(0, first * this.dims));
+      this.#data = grown;
     }
-    this.data.set(vectors.subarray(0, rows * this.dims), first * this.dims);
+    this.#data.set(vectors.subarray(0, rows * this.dims), first * this.dims);
     this.count += rows;
     return first;
   }
 
   dots(query: Float32Array, from: number, to: number, out: Float64Array, at = 0): void {
-    const { dims, data } = this;
+    const { dims } = this;
+    const data = this.#data;
     for (let r = from; r < to; r++) out[at + r - from] = dotAt(query, data, r * dims, dims);
   }
 
   row(row: number): Int8Array | Float32Array {
-    return this.data.subarray(row * this.dims, (row + 1) * this.dims);
+    return this.#data.subarray(row * this.dims, (row + 1) * this.dims);
   }
 
   dot(query: Float32Array, row: number): number {
-    return dotAt(query, this.data, row * this.dims, this.dims);
+    return dotAt(query, this.#data, row * this.dims, this.dims);
   }
 
-  private allocate(length: number): Int8Array | Float32Array {
+  #allocate(length: number): Int8Array | Float32Array {
     const n = Math.ceil(length);
     return this.quantization === 'int8' ? new Int8Array(n) : new Float32Array(n);
   }
