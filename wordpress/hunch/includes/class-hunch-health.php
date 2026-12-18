@@ -50,7 +50,7 @@ final class Hunch_Health {
 		$settings_url = admin_url( 'options-general.php?page=' . Hunch_Admin::PAGE );
 		$saved        = get_option( Hunch_Catalog::STATE, array() );
 		$state        = is_array( $saved ) ? $saved : array();
-		$last_error   = ! empty( $state['error'] ) ? (string) $state['error'] : '';
+		$last_error   = isset( $state['error'] ) && is_string( $state['error'] ) ? $state['error'] : '';
 
 		if ( '' !== $last_error ) {
 			return array(
@@ -130,12 +130,17 @@ final class Hunch_Health {
 
 		if ( $missing > 0 || $stale > 0 ) {
 			if ( $missing > 0 && $stale > 0 ) {
-				$detail = sprintf(
-					/* translators: 1: number of posts without a vector, 2: number of posts with an outdated vector */
-					__( '%1$d published posts are missing a vector and %2$d have an outdated vector.', 'hunch' ),
-					$missing,
+				$missing_text = sprintf(
+					/* translators: %d: number of published posts without a vector */
+					_n( '%d published post does not have a vector yet.', '%d published posts do not have a vector yet.', $missing, 'hunch' ),
+					$missing
+				);
+				$stale_text = sprintf(
+					/* translators: %d: number of published posts edited since embedding */
+					_n( '%d published post changed since it was last embedded.', '%d published posts changed since they were last embedded.', $stale, 'hunch' ),
 					$stale
 				);
+				$detail = $missing_text . ' ' . $stale_text;
 			} elseif ( $missing > 0 ) {
 				$detail = sprintf(
 					/* translators: %d: number of published posts without a vector */
@@ -148,7 +153,7 @@ final class Hunch_Health {
 					_n( '%d published post changed since it was last embedded.', '%d published posts changed since they were last embedded.', $stale, 'hunch' ),
 					$stale
 				);
-			}
+			}//end if
 
 			return array(
 				'label'       => __( 'Hunch recommendation index has pending or stale posts', 'hunch' ),
@@ -167,8 +172,31 @@ final class Hunch_Health {
 			);
 		}//end if
 
-		$embedded = (int) $counts['embedded'];
-		$total    = (int) $counts['total'];
+		$embedded  = (int) $counts['embedded'];
+		$total     = (int) $counts['total'];
+		$build_ver = isset( $state['version'] ) && is_string( $state['version'] ) ? $state['version'] : '';
+
+		if ( $embedded > 0 && '' === $build_ver ) {
+			return array(
+				'label'       => __( 'Hunch recommendation catalog has not been built yet', 'hunch' ),
+				'status'      => 'recommended',
+				'badge'       => array(
+					'label' => __( 'Hunch', 'hunch' ),
+					'color' => 'orange',
+				),
+				'description' => sprintf(
+					'<p>%s</p>',
+					esc_html__( 'All published posts have vectors, but the Hunch catalog manifest has not been generated yet. Build the index to publish recommendations.', 'hunch' )
+				),
+				'actions'     => sprintf(
+					'<p><a href="%s">%s</a></p>',
+					esc_url( $settings_url ),
+					esc_html__( 'Build index', 'hunch' )
+				),
+				'test'        => 'hunch_index',
+			);
+		}
+
 		if ( $total > 0 ) {
 			$summary = sprintf(
 				/* translators: 1: number of indexed posts, 2: total number of published posts */
@@ -213,9 +241,9 @@ final class Hunch_Health {
 		$version      = defined( 'HUNCH_VERSION' ) ? (string) HUNCH_VERSION : '0.1.0';
 		$model_value  = sprintf( '%s (%s, %s)', $model['id'], $model['revision'], $model['dtype'] );
 		$post_types   = implode( ', ', (array) $settings['post_types'] );
-		$generated_at = ! empty( $state['generatedAt'] ) ? (string) $state['generatedAt'] : '';
-		$build_ver    = ! empty( $state['version'] ) ? (string) $state['version'] : '';
-		$last_error   = ! empty( $state['error'] ) ? (string) $state['error'] : '';
+		$generated_at = isset( $state['generatedAt'] ) && is_string( $state['generatedAt'] ) ? $state['generatedAt'] : '';
+		$build_ver    = isset( $state['version'] ) && is_string( $state['version'] ) ? $state['version'] : '';
+		$last_error   = isset( $state['error'] ) && is_string( $state['error'] ) ? $state['error'] : '';
 
 		if ( '' !== $generated_at && '' !== $build_ver ) {
 			$last_build_value = sprintf( '%s (%s)', $generated_at, $build_ver );

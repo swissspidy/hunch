@@ -436,14 +436,14 @@ final class Hunch_Front {
 			$title   = Hunch_Format::html_to_text( get_the_title( $post ) );
 			$image   = '';
 			if ( $show_image ) {
-				$thumb = get_the_post_thumbnail_url( $post, 'medium' );
-				if ( $thumb ) {
+				$thumb = esc_url( (string) get_the_post_thumbnail_url( $post, 'medium' ) );
+				if ( '' !== $thumb ) {
 					$image = sprintf(
 						'<img class="hunch-slot__image" data-hunch-image src="%s" alt="" loading="lazy" decoding="async">',
-						esc_url( $thumb )
+						$thumb
 					);
 				} else {
-					$image = '<img class="hunch-slot__image" data-hunch-image alt="" loading="lazy" decoding="async" hidden>';
+					$image = '<img class="hunch-slot__image" data-hunch-image alt="" loading="lazy" decoding="async">';
 				}
 			}
 			$extra = '';

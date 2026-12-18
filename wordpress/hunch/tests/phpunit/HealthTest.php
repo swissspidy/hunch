@@ -200,7 +200,7 @@ final class HealthTest extends TestCase {
 		$result = Hunch_Health::test_index();
 
 		$this->assertSame( 'recommended', $result['status'] );
-		$this->assertStringContainsString( '1 published posts are missing a vector and 1 have an outdated vector', $result['description'] );
+		$this->assertStringContainsString( '1 published post does not have a vector yet. 1 published post changed since it was last embedded.', $result['description'] );
 	}
 
 	public function test_index_returns_recommended_when_wp_consent_api_selected_without_plugin() {
@@ -285,5 +285,52 @@ final class HealthTest extends TestCase {
 		$this->assertSame( 'never', $fields['last_build']['debug'] );
 		$this->assertSame( 'Write failed', $fields['last_error']['value'] );
 		$this->assertSame( 'Write failed', $fields['last_error']['debug'] );
+	}
+
+	public function test_index_returns_recommended_when_vectors_exist_but_manifest_not_built() {
+		$post1 = $this->add_post( 1 );
+		$post2 = $this->add_post( 2 );
+		$this->store_vector( $post1, 1.0 );
+		$this->store_vector( $post2, 2.0 );
+
+		$result = Hunch_Health::test_index();
+
+		$this->assertSame( 'recommended', $result['status'] );
+		$this->assertSame( 'orange', $result['badge']['color'] );
+		$this->assertStringContainsString( 'manifest has not been generated yet', $result['description'] );
+		$this->assertStringContainsString( 'options-general.php?page=hunch', $result['actions'] );
+	}
+
+	public function test_health_handles_corrupt_non_scalar_hunch_state_fields() {
+		$post1 = $this->add_post( 1 );
+		$this->store_vector( $post1, 1.0 );
+
+		$corrupt_states = array(
+			array(
+				'error'       => array( 'nested', 'error' ),
+				'generatedAt' => array( '2026-01-01' ),
+				'version'     => array( 'v1' ),
+			),
+			array(
+				'error'       => new stdClass(),
+				'generatedAt' => new stdClass(),
+				'version'     => new stdClass(),
+			),
+		);
+
+		foreach ( $corrupt_states as $state ) {
+			update_option( Hunch_Catalog::STATE, $state );
+
+			$result = Hunch_Health::test_index();
+			$this->assertSame( 'recommended', $result['status'] );
+			$this->assertStringContainsString( 'manifest has not been generated yet', $result['description'] );
+
+			$info   = Hunch_Health::debug_information( array() );
+			$fields = $info['hunch']['fields'];
+			$this->assertSame( 'Never', $fields['last_build']['value'] );
+			$this->assertSame( 'never', $fields['last_build']['debug'] );
+			$this->assertSame( 'None', $fields['last_error']['value'] );
+			$this->assertSame( 'none', $fields['last_error']['debug'] );
+		}
 	}
 }

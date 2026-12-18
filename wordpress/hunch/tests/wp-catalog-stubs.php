@@ -374,7 +374,14 @@ if ( ! function_exists( 'esc_attr__' ) ) {
 
 if ( ! function_exists( 'esc_url' ) ) {
 	function esc_url( $url ) {
-		return htmlspecialchars( (string) $url, ENT_QUOTES, 'UTF-8' );
+		$url = trim( (string) $url );
+		if ( '' === $url ) {
+			return '';
+		}
+		if ( preg_match( '/^[a-z][a-z0-9+.-]*:/i', $url ) && ! preg_match( '/^https?:/i', $url ) ) {
+			return '';
+		}
+		return htmlspecialchars( $url, ENT_QUOTES, 'UTF-8' );
 	}
 }
 

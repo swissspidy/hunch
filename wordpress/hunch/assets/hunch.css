@@ -110,7 +110,9 @@
   border-radius: 4px;
   align-self: center;
 }
-.hunch-slot__image[hidden] {
+.hunch-slot__image[hidden],
+.hunch-slot__image:not([src]),
+.hunch-slot__image[src=''] {
   display: block;
   visibility: hidden;
 }

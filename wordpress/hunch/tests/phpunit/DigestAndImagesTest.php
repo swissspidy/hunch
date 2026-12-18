@@ -180,7 +180,7 @@ final class DigestAndImagesTest extends TestCase {
 		$this->assertSame( '', Hunch_Front::render_digest_block( array() ) );
 	}
 
-	public function test_show_image_renders_thumbnail_and_hidden_fallback_on_digest_block() {
+	public function test_show_image_renders_thumbnail_and_sourceless_fallback_on_digest_block() {
 		$post1 = $this->add_post( 1 );
 		$post2 = $this->add_post( 2 );
 		$this->store_vector( $post1, 1.0 );
@@ -197,9 +197,10 @@ final class DigestAndImagesTest extends TestCase {
 			$html
 		);
 		$this->assertStringContainsString(
-			'<img class="hunch-slot__image" data-hunch-image alt="" loading="lazy" decoding="async" hidden>',
+			'<img class="hunch-slot__image" data-hunch-image alt="" loading="lazy" decoding="async">',
 			$html
 		);
+		$this->assertStringNotContainsString( 'hidden', $html );
 	}
 
 	public function test_show_image_works_on_related_and_for_you_blocks() {
@@ -224,7 +225,7 @@ final class DigestAndImagesTest extends TestCase {
 				$html
 			);
 			$this->assertStringContainsString(
-				'<img class="hunch-slot__image" data-hunch-image alt="" loading="lazy" decoding="async" hidden>',
+				'<img class="hunch-slot__image" data-hunch-image alt="" loading="lazy" decoding="async">',
 				$html
 			);
 		}
@@ -248,5 +249,71 @@ final class DigestAndImagesTest extends TestCase {
 			$this->assertStringNotContainsString( '<img', $html );
 			$this->assertStringNotContainsString( 'hunch-list--images', $html );
 		}
+	}
+
+	public function test_show_image_omits_src_for_disallowed_thumbnail_url_scheme() {
+		$post1 = $this->add_post( 1 );
+		$this->store_vector( $post1, 1.0 );
+		Hunch_Catalog::regenerate();
+
+		$GLOBALS['hunch_catalog_test']['thumbnails'][1] = 'javascript:alert(1)';
+
+		$html = Hunch_Front::render_digest_block( array( 'showImage' => true ) );
+
+		$this->assertStringContainsString(
+			'<img class="hunch-slot__image" data-hunch-image alt="" loading="lazy" decoding="async">',
+			$html
+		);
+		$this->assertStringNotContainsString( 'src="', $html );
+		$this->assertStringNotContainsString( 'javascript:', $html );
+	}
+
+	public function test_digest_block_omits_component_when_consent_is_off() {
+		$post1 = $this->add_post( 1 );
+		$this->store_vector( $post1, 1.0 );
+		Hunch_Catalog::regenerate();
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'off' ) );
+
+		$html = Hunch_Front::render_digest_block( array() );
+
+		$this->assertStringContainsString( '<ol class="hunch-list__items" role="list">', $html );
+		$this->assertStringNotContainsString( '<hunch-digest', $html );
+		$this->assertStringNotContainsString( 'data-hunch-summary', $html );
+		$this->assertNotContains( 'hunch', $GLOBALS['hunch_catalog_test']['scripts'] );
+	}
+
+	public function test_digest_block_escapes_heading_and_context_attributes() {
+		$post1 = $this->add_post( 1 );
+		$this->store_vector( $post1, 1.0 );
+		Hunch_Catalog::regenerate();
+
+		$html = Hunch_Front::render_digest_block(
+			array(
+				'heading' => '<script>alert(1)</script> & "News"',
+				'context' => 'Tech "AI" & <Blog>',
+			)
+		);
+
+		$this->assertStringContainsString(
+			'<h2 class="hunch-list__heading">&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;News&quot;</h2>',
+			$html
+		);
+		$this->assertStringContainsString(
+			'context="Tech &quot;AI&quot; &amp; &lt;Blog&gt;"',
+			$html
+		);
+		$this->assertStringNotContainsString( '<script>', $html );
+	}
+
+	public function test_digest_block_clamps_count_upper_bound_to_twelve() {
+		for ( $i = 1; $i <= 15; $i++ ) {
+			$post = $this->add_post( $i );
+			$this->store_vector( $post, (float) $i );
+		}
+		Hunch_Catalog::regenerate();
+
+		$html = Hunch_Front::render_digest_block( array( 'count' => 50 ) );
+
+		$this->assertSame( 12, substr_count( $html, 'data-hunch-slot' ) );
 	}
 }
