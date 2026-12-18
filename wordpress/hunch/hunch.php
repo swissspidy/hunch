@@ -33,6 +33,7 @@ require_once __DIR__ . '/includes/class-hunch-catalog.php';
 require_once __DIR__ . '/includes/class-hunch-rest.php';
 require_once __DIR__ . '/includes/class-hunch-admin.php';
 require_once __DIR__ . '/includes/class-hunch-front.php';
+require_once __DIR__ . '/includes/class-hunch-health.php';
 require_once __DIR__ . '/includes/class-hunch-updater.php';
 
 Hunch_Catalog::init();
@@ -40,6 +41,7 @@ Hunch_Consent::init();
 Hunch_Rest::init();
 Hunch_Admin::init();
 Hunch_Front::init();
+Hunch_Health::init();
 Hunch_Updater::init();
 
 if ( defined( 'WP_CLI' ) && WP_CLI ) {

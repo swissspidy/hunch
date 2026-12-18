@@ -18,6 +18,10 @@
     "headingLevel": {
       "type": "number",
       "default": 2
+    },
+    "showImage": {
+      "type": "boolean",
+      "default": false
     }
   },
   "supports": {

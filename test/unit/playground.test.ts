@@ -76,6 +76,7 @@ test('the Playground demo: 32 posts, nightly zip, update.json, and blueprint for
   }
   for (const blockFile of [
     'blocks-manifest.php',
+    'digest/block.json',
     'for-you/block.json',
     'privacy-controls/block.json',
     'related/block.json',

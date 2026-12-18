@@ -6,19 +6,28 @@
 
 import { InspectorControls, useBlockProps } from '@wordpress/block-editor';
 import { registerBlockType, type BlockEditProps } from '@wordpress/blocks';
-import { PanelBody, RangeControl, SelectControl, TextControl } from '@wordpress/components';
+import {
+  PanelBody,
+  RangeControl,
+  SelectControl,
+  TextControl,
+  ToggleControl,
+} from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import { ServerSideRender } from '@wordpress/server-side-render';
+import digestBlock from '../blocks/digest/block.json';
 import forYouBlock from '../blocks/for-you/block.json';
 import privacyControlsBlock from '../blocks/privacy-controls/block.json';
 import relatedBlock from '../blocks/related/block.json';
 
-type BlockName = 'hunch/related' | 'hunch/for-you' | 'hunch/privacy-controls';
+type BlockName = 'hunch/related' | 'hunch/for-you' | 'hunch/digest' | 'hunch/privacy-controls';
 
 type BlockAttributes = {
   count?: number;
   heading?: string;
   headingLevel?: number;
+  showImage?: boolean;
+  context?: string;
 };
 
 const headingLevels = [2, 3, 4, 5, 6].map((level) => ({
@@ -56,6 +65,22 @@ function edit(name: BlockName, withCount: boolean) {
                   allowReset
                 />
               )}
+              <ToggleControl
+                label={__('Show featured image', 'hunch')}
+                checked={Boolean(attributes.showImage)}
+                onChange={(showImage) => setAttributes({ showImage })}
+              />
+              {name === 'hunch/digest' && (
+                <TextControl
+                  label={__('Site context', 'hunch')}
+                  help={__(
+                    'Optional description of the site for the browser’s summarizer. Defaults to the site title.',
+                    'hunch',
+                  )}
+                  value={attributes.context || ''}
+                  onChange={(value) => setAttributes({ context: value })}
+                />
+              )}
             </PanelBody>
           </InspectorControls>
         )}
@@ -87,6 +112,10 @@ registerBlockType<BlockAttributes>(relatedBlock.name, {
 });
 registerBlockType<BlockAttributes>(forYouBlock.name, {
   edit: edit('hunch/for-you', true),
+  save: () => null,
+});
+registerBlockType<BlockAttributes>(digestBlock.name, {
+  edit: edit('hunch/digest', true),
   save: () => null,
 });
 registerBlockType<BlockAttributes>(privacyControlsBlock.name, {

@@ -159,7 +159,7 @@ final class FrontTest extends TestCase {
 		$this->assertStringContainsString( 'h.forget()', $output );
 		$this->assertStringContainsString( 'indexedDB.deleteDatabase("hunch")', $output );
 		$this->assertStringContainsString( 'hunch:forgotten', $output );
-		$this->assertStringContainsString( 'document.querySelectorAll("hunch-for-you").forEach((l) => l.refresh?.())', $output );
+		$this->assertStringContainsString( 'document.querySelectorAll("hunch-for-you, hunch-digest").forEach((l) => l.refresh?.())', $output );
 		$this->assertStringContainsString( 'req.onsuccess = forgotten', $output );
 		$this->assertStringNotContainsString( 'req.onerror', $output );
 		$this->assertLessThan(
@@ -323,13 +323,14 @@ final class FrontTest extends TestCase {
 			$GLOBALS['hunch_catalog_test']['block_collections']
 		);
 		$this->assertSame(
-			array( 'collection', 'block:related', 'block:for-you', 'block:privacy-controls' ),
+			array( 'collection', 'block:related', 'block:for-you', 'block:digest', 'block:privacy-controls' ),
 			$GLOBALS['hunch_catalog_test']['block_events']
 		);
 
 		$expected = array(
 			'related'          => 'render_related_block',
 			'for-you'          => 'render_for_you_block',
+			'digest'           => 'render_digest_block',
 			'privacy-controls' => 'render_controls_block',
 		);
 		$this->assertCount( count( $expected ), $GLOBALS['hunch_catalog_test']['registered_blocks'] );

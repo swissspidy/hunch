@@ -7,9 +7,11 @@
  */
 
 import { __, _n, sprintf } from '@wordpress/i18n';
+import type { HunchDigestElement } from '../../../src/elements/digest.ts';
 import type { HunchForYouElement } from '../../../src/elements/for-you.ts';
 
-type RefreshableList = HTMLElement & Partial<Pick<HunchForYouElement, 'refresh'>>;
+type RefreshableList = HTMLElement &
+  Partial<Pick<HunchForYouElement | HunchDigestElement, 'refresh'>>;
 
 const CONSENT_KEY = 'hunch-consent';
 const CATEGORY = 'preferences';
@@ -23,7 +25,7 @@ function syncAll(): void {
 }
 
 function refreshLists(): void {
-  for (const list of document.querySelectorAll<RefreshableList>('hunch-for-you')) {
+  for (const list of document.querySelectorAll<RefreshableList>('hunch-for-you, hunch-digest')) {
     list.refresh?.();
   }
 }

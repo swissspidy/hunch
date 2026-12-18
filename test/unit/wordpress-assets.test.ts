@@ -105,6 +105,7 @@ test('compiled blocks.js uses ReactJSXRuntime and registers blocks by block.json
   const TextControl = Symbol('TextControl');
   const SelectControl = Symbol('SelectControl');
   const RangeControl = Symbol('RangeControl');
+  const ToggleControl = Symbol('ToggleControl');
   const ServerSideRender = Symbol('ServerSideRender');
 
   const createVNode = (type: unknown, props: Record<string, unknown> | null): VNode => {
@@ -125,7 +126,7 @@ test('compiled blocks.js uses ReactJSXRuntime and registers blocks by block.json
         InspectorControls,
         useBlockProps: () => ({ className: 'wp-block-hunch' }),
       },
-      components: { PanelBody, RangeControl, SelectControl, TextControl },
+      components: { PanelBody, RangeControl, SelectControl, TextControl, ToggleControl },
       i18n: { __: (text: string) => text },
       serverSideRender: Object.assign(() => null, { ServerSideRender }),
     },
@@ -134,7 +135,7 @@ test('compiled blocks.js uses ReactJSXRuntime and registers blocks by block.json
 
   assert.deepEqual(
     [...registered.keys()],
-    ['hunch/related', 'hunch/for-you', 'hunch/privacy-controls'],
+    ['hunch/related', 'hunch/for-you', 'hunch/digest', 'hunch/privacy-controls'],
   );
 
   const related = registered.get('hunch/related')!;
@@ -144,7 +145,7 @@ test('compiled blocks.js uses ReactJSXRuntime and registers blocks by block.json
 
   const updates: Array<Record<string, unknown>> = [];
   const tree = related.edit({
-    attributes: { heading: 'More', headingLevel: 3, count: 5 },
+    attributes: { heading: 'More', headingLevel: 3, count: 5, showImage: true },
     setAttributes: (next) => updates.push(next),
     context: { postId: 42 },
   });
@@ -154,8 +155,8 @@ test('compiled blocks.js uses ReactJSXRuntime and registers blocks by block.json
   const panel = inspector.children[0] as VNode;
   assert.equal(panel.type, PanelBody);
   assert.deepEqual(
-    panel.children.map((child) => (child as VNode).type),
-    [TextControl, SelectControl, RangeControl],
+    panel.children.filter(Boolean).map((child) => (child as VNode).type),
+    [TextControl, SelectControl, RangeControl, ToggleControl],
   );
   const selectProps = (panel.children[1] as VNode).props as {
     value: string;
@@ -177,6 +178,18 @@ test('compiled blocks.js uses ReactJSXRuntime and registers blocks by block.json
   assert.equal(empty.type, 'p');
   assert.equal(empty.children[0], 'Related posts appear here on published posts.');
 
+  const digest = registered.get('hunch/digest')!;
+  const digestTree = digest.edit({
+    attributes: { context: 'Tech blog' },
+    setAttributes: () => {},
+    context: {},
+  });
+  const digestPanel = (digestTree.children[0] as VNode).children[0] as VNode;
+  assert.deepEqual(
+    digestPanel.children.filter(Boolean).map((child) => (child as VNode).type),
+    [TextControl, SelectControl, RangeControl, ToggleControl, TextControl],
+  );
+
   const privacy = registered.get('hunch/privacy-controls')!;
   const privacyTree = privacy.edit({ attributes: {}, setAttributes: () => {}, context: {} });
   assert.equal(privacyTree.children[0], false);
@@ -195,7 +208,8 @@ test('buildBlocksManifest generates deterministic PHP and validates block direct
   assert.ok(php.includes("'apiVersion' => 3,"));
   assert.ok(php.includes('reader’s browser'));
   assert.ok(
-    php.indexOf("\t'for-you' =>") < php.indexOf("\t'privacy-controls' =>") &&
+    php.indexOf("\t'digest' =>") < php.indexOf("\t'for-you' =>") &&
+      php.indexOf("\t'for-you' =>") < php.indexOf("\t'privacy-controls' =>") &&
       php.indexOf("\t'privacy-controls' =>") < php.indexOf("\t'related' =>"),
     'entries are sorted deterministically by directory name',
   );

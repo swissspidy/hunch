@@ -360,6 +360,6 @@ test(
   `;
     const run = spawnSync('php', ['-r', script, manifestPath], { encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout, 'for-you,privacy-controls,related');
+    assert.equal(run.stdout, 'digest,for-you,privacy-controls,related');
   },
 );
