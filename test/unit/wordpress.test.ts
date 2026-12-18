@@ -246,6 +246,7 @@ test(
     const inputs = [
       { title: 'Dense rye', text: 'Rye takes longer.' },
       { title: '', text: 'No title, {title} and {text} in the text.' },
+      { title: 'Using {text} placeholders & $$ prices', text: "Cost is $$50 and $& or $' or $`." },
       { title: 'Long', text: long },
       { title: 'Long 2', text: `${'é'.repeat(4100)}` },
     ];

@@ -5,6 +5,9 @@
   "ignorePatterns": [
     "dist/**",
     "demo/dist/**",
+    "site/dist/**",
+    "docs/api/node_modules/**",
+    "docs/api/package-lock.json",
     "CHANGELOG.md",
     "package-lock.json",
     "test/fixtures/format-v*/**",

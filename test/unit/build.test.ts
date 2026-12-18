@@ -7,6 +7,7 @@ import { build, computePriors } from '../../src/node/build.ts';
 import { spaceKey } from '../../src/format/manifest.ts';
 import { EmbeddingCache } from '../../src/node/cache.ts';
 import { transformersProvider } from '../../src/node/providers/transformers.ts';
+import { documentInput } from '../../src/node/providers/types.ts';
 import type { CatalogItem } from '../../src/node/types.ts';
 import { countingProvider, tempDir } from '../helpers.ts';
 
@@ -305,4 +306,51 @@ test('EmbeddingGemma q4 uses the file browsers can run, and that file is part of
   assert.match(spaceKey(q4, 256), /\|dtype=q4\|file=model_no_gather\|native=768\|/);
   const key = (model: typeof q8) => EmbeddingCache.open(model).then((c) => c.key('input'));
   assert.notEqual(await key(q4), await key({ ...q4, file: undefined }));
+});
+
+test('documentInput substitutes {title} and {text} in a single pass without interpreting $ patterns', () => {
+  const prompt = 'title: {title} | text: {text}';
+  assert.equal(
+    documentInput(prompt, 'Using {text} and $$', "Body with {title}, $$5, $&, $' and $`"),
+    "title: Using {text} and $$ | text: Body with {title}, $$5, $&, $' and $`",
+  );
+  assert.equal(documentInput(prompt, '', 'Body $$'), 'title: none | text: Body $$');
+});
+
+test('a truncated cache file is rejected cleanly and concurrent builds leave no stray temp files', async () => {
+  const out = await tempDir();
+  const provider = countingProvider(8);
+  // Valid HNCC header claiming 1 entry of 8 dims (expected 16 + 32 + 32 = 80 bytes), truncated to 40 bytes.
+  const truncated = Buffer.alloc(40);
+  truncated.writeUInt32LE(0x43434e48, 0);
+  truncated.writeUInt32LE(1, 4);
+  truncated.writeUInt32LE(8, 8);
+  truncated.writeUInt32LE(1, 12);
+  const cachePath = join(out, `${provider.model.id.replace('/', '_')}@1.vec`);
+  await writeFile(cachePath, truncated);
+  await assert.rejects(
+    build({ items, outDir: out, provider, cacheDir: out, dims: 8 }),
+    /truncated or corrupt/,
+  );
+
+  // Two concurrent builds sharing output and cache directories complete cleanly with no .tmp leftovers.
+  const shared = await tempDir();
+  const cache = join(shared, 'cache');
+  await Promise.all([
+    build({ items, outDir: shared, provider: countingProvider(8), cacheDir: cache, dims: 8 }),
+    build({ items, outDir: shared, provider: countingProvider(8), cacheDir: cache, dims: 8 }),
+  ]);
+  const rootFiles = await readdir(shared);
+  const shardFiles = await readdir(join(shared, 'shards'));
+  const cacheFiles = await readdir(cache);
+  assert.deepEqual(
+    [...rootFiles, ...shardFiles, ...cacheFiles].filter((f) => f.endsWith('.tmp')),
+    [],
+  );
+});
+
+test('transformersProvider.dispose() does not re-throw when loading failed', async () => {
+  const provider = transformersProvider();
+  await assert.rejects(provider.embed(['hello']));
+  await assert.doesNotReject(() => provider.dispose!());
 });

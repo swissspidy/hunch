@@ -330,8 +330,12 @@ final class Hunch_Writer {
 	 */
 	private static function put( $path, $bytes ) {
 		// Written next to it, then renamed over it: a reader never sees a half-written file.
-		if ( file_put_contents( $path . '.tmp', $bytes ) !== strlen( $bytes ) // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- WP_Filesystem may need credentials; uploads is writable.
-			|| ! rename( $path . '.tmp', $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- an atomic replace.
+		$tmp = $path . '.' . getmypid() . '.' . bin2hex( random_bytes( 4 ) ) . '.tmp';
+		if ( file_put_contents( $tmp, $bytes ) !== strlen( $bytes ) // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- WP_Filesystem may need credentials; uploads is writable.
+			|| ! rename( $tmp, $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- an atomic replace.
+			if ( is_file( $tmp ) ) {
+				self::delete( $tmp );
+			}
 			throw new RuntimeException( 'Hunch: cannot write ' . $path );
 		}
 	}

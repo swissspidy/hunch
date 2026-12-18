@@ -202,3 +202,41 @@ test('search() treats a NaN personalize as 0 and loads no profile without it', a
     scores(await ink.search(query, { n: 5 })),
   );
 });
+
+test('QueryEmbedder rejects embed() after dispose() and clears its cache', async () => {
+  const ink = await load();
+  let disposedCount = 0;
+  const fake: TransformersModule = {
+    AutoTokenizer: { from_pretrained: () => Promise.resolve(() => ({})) },
+    AutoModel: {
+      from_pretrained: () =>
+        Promise.resolve(
+          Object.assign(
+            () =>
+              Promise.resolve({
+                sentence_embedding: {
+                  dims: [1, ink.manifest.model.nativeDims],
+                  data: new Float32Array(ink.manifest.model.nativeDims).fill(1),
+                },
+              }),
+            {
+              dispose: () => {
+                disposedCount++;
+                return Promise.resolve();
+              },
+            },
+          ),
+        ),
+    },
+  };
+  const manifest = { ...ink.manifest, model: { ...ink.manifest.model, id: 'acme/embed' } };
+  const embedder = await createQueryEmbedder(manifest, { transformers: fake });
+  await embedder.embed('cached query');
+  await embedder.dispose();
+  // Calling dispose() twice is a no-op.
+  await embedder.dispose();
+  assert.equal(disposedCount, 1);
+  // Both cached and new queries reject after disposal.
+  await assert.rejects(embedder.embed('cached query'), /disposed/);
+  await assert.rejects(embedder.embed('new query'), /disposed/);
+});

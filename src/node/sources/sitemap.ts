@@ -56,7 +56,9 @@ async function sitemapUrls(
   ) as Node;
   const index = doc.sitemapindex as Node | undefined;
   if (index) {
-    const nested = ((index.sitemap as Node[] | undefined) ?? []).map((s) => String(s.loc));
+    const nested = ((index.sitemap as Node[] | undefined) ?? [])
+      .map(locOf)
+      .filter((loc): loc is string => loc !== undefined);
     const found: { loc: string; lastmod?: string }[] = [];
     // Stop fetching child sitemaps once the limit is met.
     for (const loc of nested) {
@@ -67,9 +69,16 @@ async function sitemapUrls(
   }
   const set = doc.urlset as Node | undefined;
   if (!set) throw new Error(`${url} is not a sitemap`);
-  return ((set.url as Node[] | undefined) ?? []).map((u) =>
-    compact({ loc: String(u.loc), lastmod: u.lastmod ? String(u.lastmod) : undefined }),
-  );
+  return ((set.url as Node[] | undefined) ?? []).flatMap((u) => {
+    const loc = locOf(u);
+    return loc ? [compact({ loc, lastmod: u.lastmod ? String(u.lastmod) : undefined })] : [];
+  });
+}
+
+function locOf(node: Node): string | undefined {
+  if (node.loc === undefined || node.loc === null) return undefined;
+  const loc = String(node.loc).trim();
+  return loc || undefined;
 }
 
 /**
@@ -79,16 +88,18 @@ async function sitemapUrls(
 export function parsePage(url: string, html: string, lastmod?: string): CatalogItem {
   const meta = (name: string): string | undefined => {
     const re = new RegExp(
-      `<meta\\s[^>]*(?:property|name)=["']${name}["'][^>]*content=["']([^"']*)["']|<meta\\s[^>]*content=["']([^"']*)["'][^>]*(?:property|name)=["']${name}["']`,
+      `<meta\\s[^>]*(?:property|name)=(["'])${name}\\1[^>]*content=(["'])((?:(?!\\2).)*)\\2|<meta\\s[^>]*content=(["'])((?:(?!\\4).)*)\\4[^>]*(?:property|name)=(["'])${name}\\6`,
       'i',
     );
     const m = re.exec(html);
-    const value = m?.[1] ?? m?.[2];
+    const value = m?.[3] ?? m?.[5];
     return value === undefined ? undefined : decodeEntities(value);
   };
   const tags = [
-    ...html.matchAll(/<meta\s[^>]*property=["']article:tag["'][^>]*content=["']([^"']*)["']/gi),
-  ].map((m) => decodeEntities(m[1]!));
+    ...html.matchAll(
+      /<meta\s[^>]*property=(["'])article:tag\1[^>]*content=(["'])((?:(?!\2).)*)\2|<meta\s[^>]*content=(["'])((?:(?!\4).)*)\4[^>]*property=(["'])article:tag\6/gi,
+    ),
+  ].map((m) => decodeEntities((m[3] ?? m[5])!));
   const title =
     meta('og:title') ?? htmlToText(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '');
   const body =

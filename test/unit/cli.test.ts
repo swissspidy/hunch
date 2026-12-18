@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
@@ -73,4 +73,18 @@ test('hunch inspect fails on an HTTP error, whatever the body', async () => {
   } finally {
     server.close();
   }
+});
+
+test('bin/hunch.js falls back to dist/node/cli.js when src/node/cli.ts is absent, even outside node_modules', async () => {
+  const dir = await tempDir();
+  await mkdir(join(dir, 'bin'), { recursive: true });
+  await mkdir(join(dir, 'dist/node'), { recursive: true });
+  await copyFile('bin/hunch.js', join(dir, 'bin/hunch.js'));
+  await writeFile(join(dir, 'package.json'), JSON.stringify({ type: 'module' }));
+  await writeFile(
+    join(dir, 'dist/node/cli.js'),
+    'export async function main(args) { console.log("dist:" + args.join(",")); return 0; }\n',
+  );
+  const { stdout } = await run(process.execPath, [join(dir, 'bin/hunch.js'), 'hello', 'world']);
+  assert.equal(stdout.trim(), 'dist:hello,world');
 });

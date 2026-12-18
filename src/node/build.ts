@@ -5,7 +5,7 @@
  * reproducible (the same items, model and options give byte-identical output).
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -155,7 +155,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       while (names.has(base)) base += '_';
       names.add(base);
       const file = `${base}.${sha256.slice(0, 12)}.hunch`;
-      await writeFile(join(shardDir, file), bytes);
+      await writeAtomic(join(shardDir, file), bytes);
       shards.push({
         url: `shards/${file}`,
         section,
@@ -193,8 +193,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         : sections,
     shards,
   };
-  await writeFile(`${manifestPath}.tmp`, `${JSON.stringify(manifest, null, 2)}\n`);
-  await rename(`${manifestPath}.tmp`, manifestPath);
+  await writeAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
   // Remove shards neither manifest names: clients holding the previous one can still load it.
   const keep = new Set(
@@ -316,4 +315,15 @@ function slug(text: string): string {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'section'
   );
+}
+
+async function writeAtomic(path: string, data: Uint8Array | string): Promise<void> {
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    await writeFile(tmp, data);
+    await rename(tmp, path);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
 }

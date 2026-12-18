@@ -7,8 +7,8 @@
  * `count` records of [32-byte key][dims float32].
  */
 
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ModelInfo } from '../format/manifest.ts';
 
@@ -74,8 +74,14 @@ export class EmbeddingCache {
       for (let d = 0; d < dims; d++, offset += 4) out.writeFloatLE(v[d]!, offset);
     }
     await mkdir(join(this.file, '..'), { recursive: true });
-    await writeFile(`${this.file}.tmp`, out);
-    await rename(`${this.file}.tmp`, this.file);
+    const tmp = `${this.file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    try {
+      await writeFile(tmp, out);
+      await rename(tmp, this.file);
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => {});
+      throw error;
+    }
   }
 
   private async read(file: string): Promise<void> {
@@ -92,6 +98,12 @@ export class EmbeddingCache {
     }
     if (data.readUInt32LE(8) !== dims) return; // A different model shape: start over.
     const count = data.readUInt32LE(12);
+    const expected = HEADER + count * (32 + dims * 4);
+    if (data.length !== expected) {
+      throw new Error(
+        `${file} is truncated or corrupt (expected ${expected} bytes, got ${data.length})`,
+      );
+    }
     let offset = HEADER;
     for (let i = 0; i < count; i++) {
       const key = data.toString('hex', offset, offset + 32);

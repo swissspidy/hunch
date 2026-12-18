@@ -6,7 +6,7 @@ import { tempDir } from '../helpers.ts';
 import { test } from 'node:test';
 import { parseFeed } from '../../src/node/sources/feed.ts';
 import { loadSource } from '../../src/node/sources/index.ts';
-import { parseJsonCatalog } from '../../src/node/sources/json.ts';
+import { parseJsonCatalog, normalizeItem } from '../../src/node/sources/json.ts';
 import { loadSitemap, parsePage } from '../../src/node/sources/sitemap.ts';
 import { htmlToText } from '../../src/node/text.ts';
 
@@ -191,4 +191,73 @@ test('a sitemap limit stops fetching child sitemaps; concurrency must be positiv
     loadSitemap('https://e.com/index.xml', { fetchText, concurrency: 0 }),
     /concurrency/,
   );
+});
+
+test('parsePage preserves apostrophes/quotes in meta attributes and supports reversed article:tag order', () => {
+  const html = `<html><head>
+    <meta property="og:title" content="Don't stop believing">
+    <meta content='Say "hi" to bread' property='article:section'>
+    <meta property="article:tag" content="Rock 'n' Roll">
+    <meta content="It's reversed" property="article:tag">
+    <meta content='Single "quoted" tag' property='article:tag'>
+  </head><body><article>Text</article></body></html>`;
+  const item = parsePage('https://e.com/p', html);
+  assert.equal(item.title, "Don't stop believing");
+  assert.equal(item.section, 'Say "hi" to bread');
+  assert.deepEqual(item.tags, ["Rock 'n' Roll", "It's reversed", 'Single "quoted" tag']);
+});
+
+test('RSS ignores non-image enclosures and falls back to media:content', () => {
+  const [audioOnly, audioWithMedia] = parseFeed(
+    `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+      <item>
+        <title>Podcast</title><link>https://e.com/ep1</link>
+        <enclosure url="https://e.com/ep1.mp3" type="audio/mpeg" length="1234"/>
+      </item>
+      <item>
+        <title>Podcast 2</title><link>https://e.com/ep2</link>
+        <enclosure url="https://e.com/ep2.mp3" type="audio/mpeg" length="1234"/>
+        <media:content url="https://e.com/ep2.png" medium="image"/>
+      </item>
+    </channel></rss>`,
+  );
+  assert.equal(audioOnly!.image, undefined);
+  assert.equal(audioWithMedia!.image, 'https://e.com/ep2.png');
+});
+
+test('normalizeItem rejects non-finite popularity values', () => {
+  assert.throws(
+    () => normalizeItem({ id: 'a', title: 'A', popularity: Number.NaN }, 0),
+    /finite number/,
+  );
+  assert.throws(
+    () => normalizeItem({ id: 'a', title: 'A', popularity: Number.POSITIVE_INFINITY }, 0),
+    /finite number/,
+  );
+  assert.throws(
+    () => normalizeItem({ id: 'a', title: 'A', popularity: Number.NEGATIVE_INFINITY }, 0),
+    /finite number/,
+  );
+});
+
+test('loadSitemap skips entries missing <loc> in sitemap indexes and urlsets', async () => {
+  const fetched: string[] = [];
+  const pages: Record<string, string> = {
+    'https://e.com/index.xml':
+      '<sitemapindex><sitemap><lastmod>2026-01-01</lastmod></sitemap><sitemap><loc>https://e.com/s1.xml</loc></sitemap></sitemapindex>',
+    'https://e.com/s1.xml':
+      '<urlset><url><lastmod>2026-01-01</lastmod></url><url><loc>https://e.com/a</loc></url></urlset>',
+    'https://e.com/a': '<title>Page A</title><article>Body</article>',
+  };
+  const items = await loadSitemap('https://e.com/index.xml', {
+    fetchText: (url) => {
+      fetched.push(url);
+      return Promise.resolve(pages[url] ?? '');
+    },
+  });
+  assert.deepEqual(
+    items.map((i) => i.id),
+    ['https://e.com/a'],
+  );
+  assert.ok(!fetched.includes('undefined'), fetched.join(', '));
 });

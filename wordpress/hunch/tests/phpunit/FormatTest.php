@@ -28,6 +28,11 @@ final class FormatTest extends TestCase {
 		// A character outside the BMP is two code units; cut in half, it is U+FFFD.
 		$this->assertSame( "title: T | text: a\u{fffd}", Hunch_Format::document_input( $prompt, 'T', "a\u{1f950}b", 2 ) );
 		$this->assertSame( "title: T | text: a\u{1f950}", Hunch_Format::document_input( $prompt, 'T', "a\u{1f950}b", 3 ) );
+		// Single-pass substitution: {text} in the title is not expanded, and $ patterns stay literal.
+		$this->assertSame(
+			'title: Using {text} and $$ | text: Price $$5 and $&',
+			Hunch_Format::document_input( $prompt, 'Using {text} and $$', 'Price $$5 and $&' )
+		);
 	}
 
 	public function test_input_hash_is_the_cli_cache_key() {
