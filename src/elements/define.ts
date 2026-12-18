@@ -13,11 +13,12 @@ export function defineElements(): void {
   // Before registering: that upgrades the components already in the page.
   applyPageConfig();
   for (const [name, element] of [
-    ['hunch-related', HunchRelatedElement],
-    ['hunch-for-you', HunchForYouElement],
-    ['hunch-page', HunchPageElement],
-    ['hunch-digest', HunchDigestElement],
+    ['related', HunchRelatedElement],
+    ['for-you', HunchForYouElement],
+    ['page', HunchPageElement],
+    ['digest', HunchDigestElement],
   ] as const) {
-    if (!customElements.get(name)) customElements.define(name, element);
+    const tag = `hunch-${name}`;
+    if (!customElements.get(tag)) customElements.define(tag, element);
   }
 }
