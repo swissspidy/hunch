@@ -16,12 +16,13 @@
  * slots, the remaining slots are hidden rather than left showing a fallback item.
  *
  * State: `data-hunch-state` is `loading`, `ready` or `error`. Events: `hunch:ready` (detail:
- * `{ recommendations }`) and `hunch:error` (detail: `{ error }`). A click on a slot whose
- * `data-hunch-id` is set records a `click` signal (with consent) and fires `hunch:click`, which
- * bubbles (detail: `{ id, url, position, list, personalized }`: `position` counts from 1,
- * `list` is the element's name, `personalized` is true when "for you" used a profile). Hunch
- * sends neither event anywhere: listen to them to count impressions and clicks in your own
- * analytics, without any profile.
+ * `{ recommendations }`) and `hunch:error` (detail: `{ error }`). A click on a link (`a` or
+ * `[data-hunch-href]`) inside a slot whose `data-hunch-id` is set records a `click` signal (with
+ * consent) and fires `hunch:click`, which bubbles (detail:
+ * `{ id, url, position, list, personalized }`: `position` counts from 1, `list` is the element's
+ * name, `personalized` is true when "for you" used a profile). Hunch sends neither event
+ * anywhere: listen to them to count impressions and clicks in your own analytics, without any
+ * profile.
  */
 
 import { Hunch, type Recommendation } from '../client/index.ts';
@@ -282,14 +283,15 @@ function fill(slot: HTMLElement, rec: Recommendation): void {
   }
   const image = slot.querySelector<HTMLImageElement>('img[data-hunch-image]');
   if (image) {
-    image.hidden = !setUrl(image, 'src', rec.image);
+    // Keep the element's box to avoid layout shift; CSS can style `img[data-hunch-image]:not([src])`.
+    setUrl(image, 'src', rec.image);
     image.removeAttribute('srcset');
     image.removeAttribute('sizes');
     image.alt = '';
   }
 }
 
-function setUrl(el: Element, attr: string, url: string | undefined): boolean {
+function setUrl(el: Element, attr: string, url: string | undefined): void {
   // Only web URLs: a javascript: URL from a catalog would run script when clicked.
   let ok = false;
   try {
@@ -299,5 +301,4 @@ function setUrl(el: Element, attr: string, url: string | undefined): boolean {
   }
   if (ok) el.setAttribute(attr, url!);
   else el.removeAttribute(attr);
-  return ok;
 }

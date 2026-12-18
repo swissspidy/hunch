@@ -721,9 +721,9 @@ test('F14: SlotsElement.onClick ignores non-link clicks and records link clicks'
   }
 });
 
-// --- F15 (S3): img[data-hunch-image] removes srcset/sizes and toggles hidden ---
+// --- F15 (S3): img[data-hunch-image] removes srcset/sizes without setting hidden ---
 
-test('F15: fill() removes srcset/sizes and toggles hidden on img[data-hunch-image]', async () => {
+test('F15: fill() removes srcset/sizes and preserves the box on img[data-hunch-image]', async () => {
   const origShared = Hunch.shared;
   Hunch.shared = async () =>
     ({
@@ -767,17 +767,17 @@ test('F15: fill() removes srcset/sizes and toggles hidden on img[data-hunch-imag
     assert.equal(imgs[0]!.hidden, false);
     assert.equal(imgs[0]!.alt, '');
 
-    // Missing image: src/srcset/sizes removed, hidden=true.
+    // Missing image: src/srcset/sizes removed, hidden left false to avoid layout shift.
     assert.equal(imgs[1]!.hasAttribute('src'), false);
     assert.equal(imgs[1]!.hasAttribute('srcset'), false);
     assert.equal(imgs[1]!.hasAttribute('sizes'), false);
-    assert.equal(imgs[1]!.hidden, true);
+    assert.equal(imgs[1]!.hidden, false);
 
-    // Non-web URL image: src/srcset/sizes removed, hidden=true.
+    // Non-web URL image: src/srcset/sizes removed, hidden left false to avoid layout shift.
     assert.equal(imgs[2]!.hasAttribute('src'), false);
     assert.equal(imgs[2]!.hasAttribute('srcset'), false);
     assert.equal(imgs[2]!.hasAttribute('sizes'), false);
-    assert.equal(imgs[2]!.hidden, true);
+    assert.equal(imgs[2]!.hidden, false);
   } finally {
     Hunch.shared = origShared;
   }
