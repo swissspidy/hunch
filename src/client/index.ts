@@ -214,15 +214,15 @@ const NO_PROFILE: Profile = {
   missing: [],
 };
 
+let sharedDefaults: Omit<HunchOptions, 'manifest'> = {};
+const sharedInstances = new Map<string, Promise<Hunch>>();
+
 /**
  * The client for one catalog: related items, and with consent "for you", "since your last
  * visit", search and the visitor's controls. Create it with {@link Hunch.load}, or share one
  * per manifest with {@link Hunch.shared}.
  */
 export class Hunch {
-  private static defaults: Omit<HunchOptions, 'manifest'> = {};
-  private static instances = new Map<string, Promise<Hunch>>();
-
   private readonly catalog: Catalog;
   private readonly options: HunchOptions;
   private readonly store: SignalStore;
@@ -263,21 +263,21 @@ export class Hunch {
    * consent hook is looked up whenever it is needed, so it can be set at any time.
    */
   static configure(defaults: Omit<HunchOptions, 'manifest'>): void {
-    Hunch.defaults = { ...Hunch.defaults, ...defaults };
+    sharedDefaults = { ...sharedDefaults, ...defaults };
   }
 
   /** One client per manifest URL, shared by everything on the page. */
   static shared(manifest: string | URL): Promise<Hunch> {
     const key = new URL(manifest, globalThis.location?.href).href;
-    let instance = Hunch.instances.get(key);
+    let instance = sharedInstances.get(key);
     if (!instance) {
       instance = Hunch.load({
-        ...Hunch.defaults,
+        ...sharedDefaults,
         manifest: key,
-        consent: () => evaluate(Hunch.defaults.consent),
+        consent: () => evaluate(sharedDefaults.consent),
       });
-      Hunch.instances.set(key, instance);
-      instance.catch(() => Hunch.instances.delete(key));
+      sharedInstances.set(key, instance);
+      instance.catch(() => sharedInstances.delete(key));
     }
     return instance;
   }
@@ -356,10 +356,19 @@ export class Hunch {
     if (typeof document === 'undefined') return () => {};
     void this.visit();
     void this.record('view', itemId);
-    let visibleSince: number | null = document.visibilityState === 'visible' ? this.now() : null;
+    let gen = this.forgotten;
+    let visibleSince: number | null = null;
     let seconds = 0;
     let recorded = 0;
+    const sync = (reset?: boolean): void => {
+      if (reset || gen !== this.forgotten) {
+        gen = this.forgotten;
+        seconds = recorded = 0;
+        visibleSince = null;
+      }
+    };
     const flush = (): void => {
+      sync();
       if (visibleSince !== null) {
         seconds += Math.max(0, this.now() - visibleSince) / 1000;
         visibleSince = null;
@@ -370,10 +379,12 @@ export class Hunch {
         void this.write({ itemId, kind: 'dwell', weight, at: this.now() });
       }
     };
-    const onVisibility = (): void => {
+    const onVisibility = (event?: Event): void => {
+      sync((event as PageTransitionEvent | undefined)?.persisted);
       if (document.visibilityState === 'hidden') flush();
-      else if (visibleSince === null) visibleSince = this.now();
+      else visibleSince ??= this.now();
     };
+    onVisibility();
     const listen = (method: 'addEventListener' | 'removeEventListener'): void => {
       document[method]('visibilitychange', onVisibility);
       globalThis[method]('pagehide', flush);
@@ -524,19 +535,24 @@ export class Hunch {
     const row = await this.catalog.find(itemId);
     if (row === undefined) return undefined;
     const item = this.catalog.item(row);
-    const personal = await this.personal();
-    const agg = personal.aggregates.get(itemId);
+    const { profile, aggregates, signals } = await this.personal();
+    const agg = aggregates.get(itemId);
     return {
       id: itemId,
-      similarity: this.profileSimilarity(personal.profile, row),
-      confidence: personal.profile.confidence,
+      similarity: profile.positive
+        ? profileSimilarity(
+            this.catalog.cosine(profile.positive, row),
+            profile.negative ? this.catalog.cosine(profile.negative, row) : 0,
+          )
+        : 0,
+      confidence: profile.confidence,
       prior: item.prior,
       recency: recency(item.date, this.now(), options.recencyHalfLifeDays ?? 30),
       hidden: agg?.hidden ?? false,
       seen: agg?.seen ?? false,
-      because: this.because(personal.profile, row),
-      signals: personal.signals,
-      missing: personal.profile.missing.length,
+      because: this.because(profile, row),
+      signals,
+      missing: profile.missing.length,
     };
   }
 
@@ -586,10 +602,7 @@ export class Hunch {
       formatVersion: 1,
       exportedAt: new Date(this.now()).toISOString(),
       manifestVersion: this.catalog.manifest.version,
-      signals: signals.map((signal) => {
-        const { seq: _, ...s } = signal;
-        return s;
-      }),
+      signals: signals.map(({ itemId, kind, weight, at }) => ({ itemId, kind, weight, at })),
     };
   }
 
@@ -723,12 +736,6 @@ export class Hunch {
       for (let k = 0; k < rows.length; k++) sims[k] = profileSimilarity(sims[k]!, negative[k]!);
     }
     return sims;
-  }
-
-  private profileSimilarity(profile: Profile, row: number): number {
-    if (!profile.positive) return 0;
-    const neg = profile.negative ? this.catalog.cosine(profile.negative, row) : 0;
-    return profileSimilarity(this.catalog.cosine(profile.positive, row), neg);
   }
 
   /** The profile items with the largest score × similarity to `row`, top three. */

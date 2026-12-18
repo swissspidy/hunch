@@ -89,7 +89,7 @@ export function dwellWeight(seconds: number): number {
 }
 
 export interface Aggregate {
-  /** Sum of decayed weights. */
+  /** Sum of decayed implicit weights plus the latest explicit signal's weight, if any. */
   score: number;
   /** The latest explicit signal decides: `hide` means never shown again. */
   hidden: boolean;
@@ -97,7 +97,7 @@ export interface Aggregate {
   seen: boolean;
 }
 
-/** Sums each item's decayed signals: w × 0.5^(age / halfLife) for implicit kinds. */
+/** Sums each item's decayed implicit signals (w × 0.5^(age / halfLife)) plus its latest explicit signal. */
 export function aggregate(
   signals: readonly Signal[],
   now: number,

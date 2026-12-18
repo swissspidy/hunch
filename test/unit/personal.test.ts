@@ -342,8 +342,8 @@ test('observe() handles backward clock skew, redundant visibilitychange, and BFC
     if (!set) map.set(type, (set = new Set()));
     set.add(fn);
   };
-  const fire = (map: Map<string, Set<() => void>>, type: string) => {
-    for (const fn of map.get(type) ?? []) fn();
+  const fire = (map: Map<string, Set<(e?: unknown) => void>>, type: string, event?: unknown) => {
+    for (const fn of map.get(type) ?? []) fn(event);
   };
 
   Object.defineProperty(globalThis, 'document', {
@@ -389,6 +389,57 @@ test('observe() handles backward clock skew, redundant visibilitychange, and BFC
     assert.equal(docListeners.get('visibilitychange')?.size ?? 0, 0);
     assert.equal(winListeners.get('pagehide')?.size ?? 0, 0);
     assert.equal(winListeners.get('pageshow')?.size ?? 0, 0);
+
+    // Pre-forget dwell is discarded across both forget() and a persisted BFCache restore.
+    await ink.forget();
+    const stop2 = ink.observe('bread-0');
+    current += 6_000;
+    fire(winListeners, 'pagehide');
+    await ink.forget();
+    fire(winListeners, 'pageshow', { persisted: false });
+    current += 6_000;
+    fire(winListeners, 'pagehide');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(
+      (await store.all()).filter((s) => s.kind === 'dwell'),
+      [],
+    );
+
+    // A forget() while visible discards the in-progress segment too.
+    fire(winListeners, 'pageshow', { persisted: false });
+    current += 20_000;
+    await ink.forget();
+    current += 2_000;
+    fire(winListeners, 'pagehide');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(
+      (await store.all()).filter((s) => s.kind === 'dwell'),
+      [],
+    );
+
+    // A persisted BFCache restore discards subthreshold dwell from before caching (e.g. if
+    // another page sharing the store called forget()).
+    fire(winListeners, 'pageshow', { persisted: true });
+    current += 6_000;
+    fire(winListeners, 'pagehide');
+    await store.destroy();
+    fire(winListeners, 'pageshow', { persisted: true });
+    current += 6_000;
+    fire(winListeners, 'pagehide');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(
+      (await store.all()).filter((s) => s.kind === 'dwell'),
+      [],
+    );
+
+    // Fresh post-reset visible time of 15s still records normally.
+    fire(winListeners, 'pageshow', { persisted: true });
+    current += 15_000;
+    stop2();
+    await new Promise((r) => setTimeout(r, 10));
+    const fresh = (await store.all()).filter((s) => s.kind === 'dwell');
+    assert.equal(fresh.length, 1);
+    assert.ok(Math.abs(fresh[0]!.weight - 0.5) < 1e-6, String(fresh[0]!.weight));
   } finally {
     if (origDoc) Object.defineProperty(globalThis, 'document', origDoc);
     else delete (globalThis as { document?: unknown }).document;
@@ -397,6 +448,17 @@ test('observe() handles backward clock skew, redundant visibilitychange, and BFC
     if (origRemove) Object.defineProperty(globalThis, 'removeEventListener', origRemove);
     else delete (globalThis as { removeEventListener?: unknown }).removeEventListener;
   }
+});
+
+test('export() includes only the documented v1 signal fields', async () => {
+  const store = new MemoryStore();
+  const origAll = store.all.bind(store);
+  store.all = async () => (await origAll()).map((s) => ({ ...s, internal: 'secret' }) as typeof s);
+  const ink = await load({ store });
+  await ink.record('view', 'bread-0');
+  const exported = await ink.export();
+  assert.equal(exported.signals.length, 1);
+  assert.deepEqual(Object.keys(exported.signals[0]!).sort(), ['at', 'itemId', 'kind', 'weight']);
 });
 
 test('rank() options type rejects exclude', async () => {
