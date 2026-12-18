@@ -121,3 +121,42 @@ test('without WebAssembly, or where it fails to compile, the store falls back to
     }
   }
 });
+
+test('dims <= 0 never enters the WASM SIMD loop', () => {
+  const zero = createVectorStore(0, 'int8');
+  assert.equal(zero.kind, 'js');
+  assert.throws(() => createVectorStore(-16, 'int8'), RangeError);
+});
+
+test('WasmStore.dots() checks bounds, chunks spans > MAX_SPAN, and handles NaN queries', () => {
+  const dims = 16;
+  const store = createVectorStore(dims, 'int8', 'wasm');
+  assert.equal(store.kind, 'wasm');
+  const count = MAX_SPAN + 64;
+  const data = rows(count, dims, 'int8', 11);
+  store.append(data, count);
+
+  const query = Float32Array.from({ length: dims }, random(12));
+  const out = new Float64Array(count);
+  // Out-of-bounds ranges throw RangeError.
+  assert.throws(() => store.dots(query, -1, 10, out), RangeError);
+  assert.throws(() => store.dots(query, 0, count + 1, out), RangeError);
+
+  // A span larger than MAX_SPAN chunks cleanly and never overwrites stored vectors.
+  const firstRowBefore = Int8Array.from(store.row(0));
+  const tenthRowBefore = Int8Array.from(store.row(10));
+  store.dots(query, 0, count, out);
+  assert.deepEqual([...store.row(0)], [...firstRowBefore]);
+  assert.deepEqual([...store.row(10)], [...tenthRowBefore]);
+  const want = exact(query, data, dims, count);
+  for (const r of [0, 1, MAX_SPAN - 1, MAX_SPAN, count - 1]) {
+    assert.ok(Math.abs(out[r]! - want[r]!) < 1e-2, `row ${r}: ${out[r]} vs ${want[r]}`);
+  }
+
+  // A NaN component in the query yields NaN instead of silent zeros.
+  const nanQuery = Float32Array.from(query);
+  nanQuery[0] = Number.NaN;
+  const nanOut = new Float64Array(4);
+  store.dots(nanQuery, 0, 4, nanOut);
+  assert.ok([...nanOut].every(Number.isNaN));
+});

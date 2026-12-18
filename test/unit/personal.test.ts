@@ -270,3 +270,202 @@ test('pruning runs on every write, and options are checked', async () => {
   }
   await assert.rejects(load({ maxSignals: 0 }), /maxSignals/);
 });
+
+test('write() and pause() overlapping with forget() do not recreate deleted data', async () => {
+  const store = new MemoryStore();
+  let releaseGetState: (() => void) | undefined;
+  const origGetState = store.getState.bind(store);
+  let addCalls = 0;
+  const origAdd = store.add.bind(store);
+  store.add = (s) => {
+    addCalls++;
+    return origAdd(s);
+  };
+  store.getState = async () => {
+    if (!releaseGetState) {
+      await new Promise<void>((resolve) => {
+        releaseGetState = resolve;
+      });
+    }
+    return origGetState();
+  };
+
+  const ink = await load({ store });
+  const writePromise = ink.record('view', 'bread-0');
+  // Wait until write() is suspended on store.getState().
+  while (!releaseGetState) await new Promise((r) => setTimeout(r, 1));
+  await ink.forget();
+  releaseGetState();
+  assert.equal(await writePromise, false);
+  assert.equal(addCalls, 0);
+  assert.deepEqual(await store.all(), []);
+
+  // Same race for pause(): forget() during async consent prevents recreating state.
+  let releaseConsent: (() => void) | undefined;
+  let updateCalls = 0;
+  const pauseStore = new MemoryStore();
+  const origUpdate = pauseStore.updateState.bind(pauseStore);
+  pauseStore.updateState = (fn) => {
+    updateCalls++;
+    return origUpdate(fn);
+  };
+  const ink2 = await load({
+    store: pauseStore,
+    consent: () =>
+      new Promise<boolean>((resolve) => {
+        releaseConsent = () => resolve(true);
+      }),
+  });
+  const pausePromise = ink2.pause();
+  while (!releaseConsent) await new Promise((r) => setTimeout(r, 1));
+  await ink2.forget();
+  releaseConsent();
+  await pausePromise;
+  assert.equal(updateCalls, 0);
+  assert.equal((await pauseStore.getState()).paused, false);
+});
+
+test('observe() handles backward clock skew, redundant visibilitychange, and BFCache pageshow', async () => {
+  let current = Date.parse('2026-11-01T00:00:00Z');
+  const store = new MemoryStore();
+  const ink = await load({ store, now: () => current });
+
+  const docListeners = new Map<string, Set<() => void>>();
+  const winListeners = new Map<string, Set<() => void>>();
+  let visibilityState: 'visible' | 'hidden' = 'visible';
+  const origDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const origAdd = Object.getOwnPropertyDescriptor(globalThis, 'addEventListener');
+  const origRemove = Object.getOwnPropertyDescriptor(globalThis, 'removeEventListener');
+
+  const addTo = (map: Map<string, Set<() => void>>, type: string, fn: () => void) => {
+    let set = map.get(type);
+    if (!set) map.set(type, (set = new Set()));
+    set.add(fn);
+  };
+  const fire = (map: Map<string, Set<(e?: unknown) => void>>, type: string, event?: unknown) => {
+    for (const fn of map.get(type) ?? []) fn(event);
+  };
+
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: (t: string, fn: () => void) => addTo(docListeners, t, fn),
+      removeEventListener: (t: string, fn: () => void) => docListeners.get(t)?.delete(fn),
+    },
+  });
+  Object.defineProperty(globalThis, 'addEventListener', {
+    configurable: true,
+    value: (t: string, fn: () => void) => addTo(winListeners, t, fn),
+  });
+  Object.defineProperty(globalThis, 'removeEventListener', {
+    configurable: true,
+    value: (t: string, fn: () => void) => winListeners.get(t)?.delete(fn),
+  });
+
+  try {
+    const stop = ink.observe('bread-0');
+    // Redundant visibilitychange while still visible must not reset visibleSince.
+    current += 20_000;
+    fire(docListeners, 'visibilitychange');
+    // Clock steps backwards before pagehide: elapsed must clamp at >= 0, not go negative.
+    current -= 30_000;
+    fire(winListeners, 'pagehide');
+    // BFCache restore via pageshow resumes tracking, then 30s later pagehide flushes dwell.
+    fire(winListeners, 'pageshow');
+    current += 30_000;
+    fire(winListeners, 'pagehide');
+    stop();
+
+    // Wait for async writes to settle.
+    await new Promise((r) => setTimeout(r, 10));
+    const signals = await store.all();
+    const dwells = signals.filter((s) => s.kind === 'dwell');
+    assert.equal(dwells.length, 1);
+    assert.ok(Math.abs(dwells[0]!.weight - 1) < 1e-6, String(dwells[0]!.weight));
+    // All listeners removed on stop().
+    assert.equal(docListeners.get('visibilitychange')?.size ?? 0, 0);
+    assert.equal(winListeners.get('pagehide')?.size ?? 0, 0);
+    assert.equal(winListeners.get('pageshow')?.size ?? 0, 0);
+
+    // Pre-forget dwell is discarded across both forget() and a persisted BFCache restore.
+    await ink.forget();
+    const stop2 = ink.observe('bread-0');
+    current += 6_000;
+    fire(winListeners, 'pagehide');
+    await ink.forget();
+    fire(winListeners, 'pageshow', { persisted: false });
+    current += 6_000;
+    fire(winListeners, 'pagehide');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(
+      (await store.all()).filter((s) => s.kind === 'dwell'),
+      [],
+    );
+
+    // A forget() while visible discards the in-progress segment too.
+    fire(winListeners, 'pageshow', { persisted: false });
+    current += 20_000;
+    await ink.forget();
+    current += 2_000;
+    fire(winListeners, 'pagehide');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(
+      (await store.all()).filter((s) => s.kind === 'dwell'),
+      [],
+    );
+
+    // A persisted BFCache restore discards subthreshold dwell from before caching (e.g. if
+    // another page sharing the store called forget()).
+    fire(winListeners, 'pageshow', { persisted: true });
+    current += 6_000;
+    fire(winListeners, 'pagehide');
+    await store.destroy();
+    fire(winListeners, 'pageshow', { persisted: true });
+    current += 6_000;
+    fire(winListeners, 'pagehide');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(
+      (await store.all()).filter((s) => s.kind === 'dwell'),
+      [],
+    );
+
+    // Fresh post-reset visible time of 15s still records normally.
+    fire(winListeners, 'pageshow', { persisted: true });
+    current += 15_000;
+    stop2();
+    await new Promise((r) => setTimeout(r, 10));
+    const fresh = (await store.all()).filter((s) => s.kind === 'dwell');
+    assert.equal(fresh.length, 1);
+    assert.ok(Math.abs(fresh[0]!.weight - 0.5) < 1e-6, String(fresh[0]!.weight));
+  } finally {
+    if (origDoc) Object.defineProperty(globalThis, 'document', origDoc);
+    else delete (globalThis as { document?: unknown }).document;
+    if (origAdd) Object.defineProperty(globalThis, 'addEventListener', origAdd);
+    else delete (globalThis as { addEventListener?: unknown }).addEventListener;
+    if (origRemove) Object.defineProperty(globalThis, 'removeEventListener', origRemove);
+    else delete (globalThis as { removeEventListener?: unknown }).removeEventListener;
+  }
+});
+
+test('export() includes only the documented v1 signal fields', async () => {
+  const store = new MemoryStore();
+  const origAll = store.all.bind(store);
+  store.all = async () => (await origAll()).map((s) => ({ ...s, internal: 'secret' }) as typeof s);
+  const ink = await load({ store });
+  await ink.record('view', 'bread-0');
+  const exported = await ink.export();
+  assert.equal(exported.signals.length, 1);
+  assert.deepEqual(Object.keys(exported.signals[0]!).sort(), ['at', 'itemId', 'kind', 'weight']);
+});
+
+test('rank() options type rejects exclude', async () => {
+  const ink = await load();
+  // Compile-time check: rank() keeps every item and omits `exclude` from its options.
+  const check = () =>
+    // @ts-expect-error exclude is omitted from Hunch.rank() options
+    ink.rank(['bread-0'], { exclude: ['bread-0'] });
+  assert.equal(typeof check, 'function');
+});
