@@ -83,7 +83,12 @@ async function runEmbed(
   await page.goto(`${origin}${pagePath}`);
   await page.evaluate(
     ({ workerUrl, transformersUrl, file, dims }) => {
-      (window as unknown as { hunchEmbedConfig: unknown }).hunchEmbedConfig = {
+      const win = window as unknown as {
+        wp: { apiFetch: () => Promise<never> };
+        hunchEmbedConfig: unknown;
+      };
+      win.wp = { apiFetch: () => Promise.reject(new Error('unused in this test')) };
+      win.hunchEmbedConfig = {
         model: {
           id: 'onnx-community/embeddinggemma-300m-ONNX',
           revision: 'abc123',

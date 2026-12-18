@@ -4,22 +4,26 @@
  * post is published.
  */
 
+import { dispatch, select, subscribe } from '@wordpress/data';
+import { store as editorStore } from '@wordpress/editor';
+import { __ } from '@wordpress/i18n';
+import { store as noticesStore } from '@wordpress/notices';
+
 type EmbeddableStatus = 'publish' | 'future';
+type NoticeStatus = 'info' | 'success' | 'warning' | 'error';
 
 interface QueuedEmbed {
   id: number;
   postStatus: EmbeddableStatus;
 }
 
-const { select, dispatch, subscribe } = wp.data;
-const { __ } = wp.i18n;
 const NOTICE = 'hunch-embed';
 let wasSaving = false;
 let running: Promise<void> | undefined;
 let queued: QueuedEmbed | undefined;
 
-function notice(status: WpNoticeStatus, message: string): void {
-  dispatch('core/notices').createNotice(status, message, {
+function notice(status: NoticeStatus, message: string): void {
+  void dispatch(noticesStore).createNotice(status, message, {
     id: NOTICE,
     type: 'snackbar',
     isDismissible: true,
@@ -77,7 +81,7 @@ function run(id: number, postStatus: EmbeddableStatus): void {
 }
 
 subscribe(() => {
-  const editor = select('core/editor');
+  const editor = select(editorStore);
   if (!editor) return;
   const saving = editor.isSavingPost() && !editor.isAutosavingPost();
   if (wasSaving && !saving && editor.didPostSaveRequestSucceed()) {

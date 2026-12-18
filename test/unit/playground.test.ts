@@ -103,8 +103,8 @@ test('the Playground demo: 32 posts, nightly zip, update.json, and blueprint for
     version: nightly,
     url: 'https://github.com/swissspidy/hunch',
     package: `https://example.github.io/hunch/wordpress/${versionedName}`,
-    tested: '7.1',
-    requires: '6.5',
+    tested: '7.2',
+    requires: '7.2',
     requires_php: '7.4',
   });
 

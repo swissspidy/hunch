@@ -5,9 +5,8 @@
     "moduleResolution": "bundler",
     "moduleDetection": "force",
     "types": [],
-    "jsx": "react",
-    "jsxFactory": "wp.element.createElement",
-    "jsxFragmentFactory": "wp.element.Fragment"
+    "jsx": "react-jsx",
+    "jsxImportSource": "react"
   },
   "include": ["src"]
 }

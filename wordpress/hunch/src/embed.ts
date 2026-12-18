@@ -11,6 +11,7 @@
  * window.hunchEmbed.embed(input) → Float32Array (the model's full output)
  */
 
+import apiFetch from '@wordpress/api-fetch';
 import { loadEmbedModel, runEmbedModel } from './embed-model.ts';
 import type {
   EmbeddablePost,
@@ -179,7 +180,7 @@ function encode(vector: Float32Array): string {
 /** Embeds `{ id, input, hash }` and stores the vector. */
 async function store(post: EmbeddablePost): Promise<void> {
   const vector = await embed(post.input);
-  await wp.apiFetch({
+  await apiFetch({
     path: `/hunch/v1/posts/${post.id}/vector`,
     method: 'PUT',
     data: { hash: post.hash, vector: encode(vector) },
@@ -188,7 +189,7 @@ async function store(post: EmbeddablePost): Promise<void> {
 
 /** Embeds a published or scheduled post unless its stored vector is current. */
 async function embedPost(id: number): Promise<EmbedPostResult> {
-  const post = await wp.apiFetch<PostInputResponse>({ path: `/hunch/v1/posts/${id}/input` });
+  const post = await apiFetch<PostInputResponse>({ path: `/hunch/v1/posts/${id}/input` });
   if ((!post.indexed && !post.embeddable) || post.current) {
     return { stored: false, skipped: true };
   }

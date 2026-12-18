@@ -167,7 +167,7 @@ final class Hunch_Admin {
 		if ( ! $screen || ! in_array( $screen->post_type, (array) Hunch_Settings::get( 'post_types' ), true ) ) {
 			return;
 		}
-		wp_enqueue_script( 'hunch-editor', plugins_url( 'assets/editor.js', HUNCH_FILE ), array( 'hunch-embed', 'wp-data', 'wp-i18n', 'wp-notices' ), HUNCH_VERSION, true );
+		wp_enqueue_script( 'hunch-editor', plugins_url( 'assets/editor.js', HUNCH_FILE ), array( 'hunch-embed', 'wp-data', 'wp-editor', 'wp-i18n', 'wp-notices' ), HUNCH_VERSION, true );
 		wp_set_script_translations( 'hunch-editor', 'hunch' );
 	}
 
@@ -179,7 +179,7 @@ final class Hunch_Admin {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
-		wp_enqueue_script( 'hunch-index', plugins_url( 'assets/index.js', HUNCH_FILE ), array( 'hunch-embed', 'wp-i18n' ), HUNCH_VERSION, true );
+		wp_enqueue_script( 'hunch-index', plugins_url( 'assets/index.js', HUNCH_FILE ), array( 'hunch-embed', 'wp-api-fetch', 'wp-i18n' ), HUNCH_VERSION, true );
 		wp_set_script_translations( 'hunch-index', 'hunch' );
 		$s      = Hunch_Settings::get();
 		$name   = Hunch_Settings::OPTION;

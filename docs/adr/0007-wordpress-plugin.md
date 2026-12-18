@@ -18,12 +18,13 @@ which PHP does well.
 
 ## Decision
 
-The plugin lives in [`wordpress/hunch/`](../../wordpress/hunch/readme.txt): plain PHP, TypeScript
-and TSX scripts in `wordpress/hunch/src/` targeting the `wp.*` globals (amended after 0.1.0;
-compiled into `wordpress/hunch/assets/*.js` by the repository's existing esbuild with no
-`node_modules` in the plugin), and the client's script-tag bundle (`hunch.global.js`).
-`npm run wordpress:build` builds those assets before zipping the plugin, leaving `src/` and
-`tsconfig.json` out of the archive.
+The plugin lives in [`wordpress/hunch/`](../../wordpress/hunch/readme.txt) (requiring WordPress
+7.2+ and PHP 7.4+): plain PHP, TypeScript and TSX scripts in `wordpress/hunch/src/` importing
+from `@wordpress/*` (amended after 0.1.0; compiled into `wordpress/hunch/assets/*.js` by the
+repository's existing esbuild, which externalizes `@wordpress/*` and `react/jsx-runtime` to
+WordPress's globals, with no `node_modules` in the plugin), and the client's script-tag bundle
+(`hunch.global.js`). `npm run wordpress:build` builds those assets before zipping the plugin,
+leaving `src/` and `tsconfig.json` out of the archive.
 
 ### 1. Embedding happens in the editor's browser
 
@@ -249,12 +250,13 @@ standards, PHP 7.4 compatibility).
   web server or CDN like any image.
 - **`@wordpress/scripts` and a separate `node_modules` in the plugin** (amended after 0.1.0): the
   plugin originally shipped hand-written JS with no build step, and moved to TypeScript and TSX in
-  `wordpress/hunch/src/` once the editor, controls and worker scripts grew. Reusing the
-  repository's existing `esbuild` and TypeScript 7 with minimal ambient declarations for the
-  `wp.*` globals avoids pulling in `@wordpress/scripts`, webpack or a `node_modules` in the
-  plugin. JSX compiles to `wp.element.createElement` and `wp.element.Fragment` (keeping WordPress
-  6.5 compatibility, before `react-jsx-runtime` in 6.6), and the emitted scripts stay unminified
-  UTF-8 with inline comments so `wp i18n make-pot` still extracts `__`/`_n` calls and
+  `wordpress/hunch/src/` once the editor, controls and worker scripts grew. The `@wordpress/*`
+  packages (and `@types/react` 18, matching WordPress's bundled React) live in the root
+  `devDependencies` for their upstream types, while the repository's existing `esbuild` maps
+  `@wordpress/*` and `react/jsx-runtime` imports to WordPress's `wp.*` and `ReactJSXRuntime`
+  globals — avoiding `@wordpress/scripts`, webpack and a `node_modules` in the plugin.
+  `@wordpress/i18n` uses a direct ESM destructuring shim and emitted scripts stay unminified UTF-8
+  with inline comments so `wp i18n make-pot` still extracts bare `__`/`_n` calls and
   `translators:` comments.
 
 ## Consequences

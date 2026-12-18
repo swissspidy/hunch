@@ -6,6 +6,7 @@
  * deletes the database directly.
  */
 
+import { __, _n, sprintf } from '@wordpress/i18n';
 import type { HunchForYouElement } from '../../../src/elements/for-you.ts';
 
 type RefreshableList = HTMLElement & Partial<Pick<HunchForYouElement, 'refresh'>>;
@@ -15,8 +16,6 @@ const CATEGORY = 'preferences';
 const DATABASE = 'hunch';
 const roots = [...document.querySelectorAll<HTMLElement>('[data-hunch-controls]')];
 const updaters: Array<() => Promise<void>> = [];
-
-const { __, _n, sprintf } = wp.i18n;
 
 /** Every controls block on the page shows the same state. */
 function syncAll(): void {

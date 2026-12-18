@@ -51,7 +51,7 @@ final class Hunch_Front {
 		);
 		wp_set_script_translations( 'hunch-controls', 'hunch' );
 		wp_register_style( 'hunch', plugins_url( 'assets/hunch.css', HUNCH_FILE ), array(), HUNCH_VERSION );
-		wp_register_script( 'hunch-blocks', plugins_url( 'assets/blocks.js', HUNCH_FILE ), array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n', 'wp-server-side-render' ), HUNCH_VERSION, true );
+		wp_register_script( 'hunch-blocks', plugins_url( 'assets/blocks.js', HUNCH_FILE ), array( 'react-jsx-runtime', 'wp-block-editor', 'wp-blocks', 'wp-components', 'wp-i18n', 'wp-server-side-render' ), HUNCH_VERSION, true );
 		wp_set_script_translations( 'hunch-blocks', 'hunch' );
 
 		$common = array(

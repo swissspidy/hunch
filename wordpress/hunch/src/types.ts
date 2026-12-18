@@ -72,7 +72,7 @@ export interface RegenerateResponse {
   languages: string[];
 }
 
-/** Error shape rejected by `wp.apiFetch` for a `WP_Error` REST response. */
+/** Error shape rejected by `@wordpress/api-fetch` for a `WP_Error` REST response. */
 export interface WpRestError {
   code?: string;
   message?: string;

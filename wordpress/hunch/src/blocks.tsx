@@ -1,25 +1,21 @@
 /**
- * The blocks in the editor: server-side rendered previews and a few settings. Compiled from TSX
- * to `wp.element.createElement` calls against the `wp.*` globals (ADR 0007).
+ * The blocks in the editor: server-side rendered previews and a few settings. `@wordpress/*`
+ * imports and the JSX runtime are externalized to WordPress's globals at build time (ADR 0007).
  */
 
-const { registerBlockType } = wp.blocks;
-const { InspectorControls, useBlockProps } = wp.blockEditor;
-const { PanelBody, RangeControl, SelectControl, TextControl } = wp.components;
-const { __ } = wp.i18n;
-const ServerSideRender = wp.serverSideRender;
+import { InspectorControls, useBlockProps } from '@wordpress/block-editor';
+import { registerBlockType, type BlockEditProps } from '@wordpress/blocks';
+import { PanelBody, RangeControl, SelectControl, TextControl } from '@wordpress/components';
+import { __ } from '@wordpress/i18n';
+import { ServerSideRender } from '@wordpress/server-side-render';
 
 type BlockName = 'hunch/related' | 'hunch/for-you' | 'hunch/privacy-controls';
 
-interface BlockAttributes {
+type BlockAttributes = {
   count?: number;
   heading?: string;
   headingLevel?: number;
-}
-
-interface BlockContext {
-  postId?: number;
-}
+};
 
 interface BlockDefinition {
   name: BlockName;
@@ -34,12 +30,9 @@ const headingLevels = [2, 3, 4, 5, 6].map((level) => ({
 }));
 
 function edit(name: BlockName, withCount: boolean) {
-  return function Edit({
-    attributes,
-    setAttributes,
-    context,
-  }: WpBlockEditProps<BlockAttributes, BlockContext>) {
+  return function Edit({ attributes, setAttributes, context }: BlockEditProps<BlockAttributes>) {
     const blockProps = useBlockProps();
+    const postId = typeof context.postId === 'number' ? context.postId : undefined;
     return (
       <>
         {name !== 'hunch/privacy-controls' && (
@@ -74,7 +67,7 @@ function edit(name: BlockName, withCount: boolean) {
             block={name}
             attributes={attributes}
             // The block renderer sets up this post, so related posts preview for it.
-            urlQueryArgs={context?.postId ? { post_id: context.postId } : {}}
+            urlQueryArgs={postId ? { post_id: postId } : {}}
             EmptyResponsePlaceholder={() => (
               <p>
                 {name === 'hunch/related'
@@ -117,7 +110,7 @@ const blocks: readonly BlockDefinition[] = [
 ];
 
 for (const { name, title, description, withCount } of blocks) {
-  registerBlockType<BlockAttributes, BlockContext>(name, {
+  registerBlockType<BlockAttributes>(name, {
     apiVersion: 3,
     title,
     description,

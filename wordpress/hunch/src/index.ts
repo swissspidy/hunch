@@ -2,6 +2,8 @@
  * Settings → Hunch: conditional setting rows and the resumable "Build index" runner.
  */
 
+import apiFetch from '@wordpress/api-fetch';
+import { __, _n, sprintf } from '@wordpress/i18n';
 import type { PendingBatchResponse, RegenerateResponse, WpRestError } from './types.ts';
 
 function isRestError(error: unknown): error is WpRestError {
@@ -33,7 +35,6 @@ function initConditionalRows(): void {
  * a stopped or interrupted run continues where it left off.
  */
 function initIndexBuilder(): void {
-  const { __, _n, sprintf } = wp.i18n;
   const root = document.getElementById('hunch-index');
   if (!root) return;
   const build = root.querySelector<HTMLButtonElement>('[data-hunch-build]');
@@ -62,7 +63,7 @@ function initIndexBuilder(): void {
       await window.hunchEmbed.load();
       for (;;) {
         if (stopping) break;
-        const batch = await wp.apiFetch<PendingBatchResponse>({
+        const batch = await apiFetch<PendingBatchResponse>({
           path: `/hunch/v1/pending?after=${after}&limit=8`,
         });
         if (!batch.done && !(Number(batch.cursor) > after)) {
@@ -114,7 +115,7 @@ function initIndexBuilder(): void {
               embedded,
             );
         try {
-          const state = await wp.apiFetch<RegenerateResponse>({
+          const state = await apiFetch<RegenerateResponse>({
             path: '/hunch/v1/regenerate',
             method: 'POST',
           });
