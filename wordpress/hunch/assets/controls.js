@@ -21,7 +21,7 @@
   }
 
   function refreshLists() {
-    for (const list of document.querySelectorAll('hunch-for-you')) list.refresh?.();
+    for (const list of document.querySelectorAll('hunch-for-you, hunch-digest')) list.refresh?.();
   }
 
   /** Deletes everything Hunch stored in this browser, with or without the catalog. */

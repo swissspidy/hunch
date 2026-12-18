@@ -278,6 +278,14 @@ if ( ! function_exists( 'add_action' ) ) {
 	}
 }
 
+if ( ! function_exists( 'add_filter' ) ) {
+	function add_filter( $hook, $callback, $priority = 10, $accepted_args = 1 ) {
+		unset( $priority, $accepted_args );
+		$GLOBALS['hunch_catalog_test']['filters'][ $hook ][] = $callback;
+		return true;
+	}
+}
+
 if ( ! function_exists( 'strip_shortcodes' ) ) {
 	function strip_shortcodes( $content ) {
 		return (string) $content;
@@ -315,8 +323,14 @@ if ( ! function_exists( 'get_cat_ID' ) ) {
 
 if ( ! function_exists( 'get_the_post_thumbnail_url' ) ) {
 	function get_the_post_thumbnail_url( $post, $size = 'post-thumbnail' ) {
-		unset( $post, $size );
-		return false;
+		unset( $size );
+		$post = get_post( $post );
+		if ( ! $post ) {
+			return false;
+		}
+		return isset( $GLOBALS['hunch_catalog_test']['thumbnails'][ $post->ID ] )
+			? $GLOBALS['hunch_catalog_test']['thumbnails'][ $post->ID ]
+			: false;
 	}
 }
 
@@ -411,7 +425,14 @@ if ( ! function_exists( 'esc_attr__' ) ) {
 
 if ( ! function_exists( 'esc_url' ) ) {
 	function esc_url( $url ) {
-		return htmlspecialchars( (string) $url, ENT_QUOTES, 'UTF-8' );
+		$url = trim( (string) $url );
+		if ( '' === $url ) {
+			return '';
+		}
+		if ( preg_match( '/^[a-z][a-z0-9+.-]*:/i', $url ) && ! preg_match( '/^https?:/i', $url ) ) {
+			return '';
+		}
+		return htmlspecialchars( $url, ENT_QUOTES, 'UTF-8' );
 	}
 }
 
@@ -509,5 +530,15 @@ if ( ! function_exists( 'rest_ensure_response' ) ) {
 if ( ! function_exists( 'sanitize_key' ) ) {
 	function sanitize_key( $key ) {
 		return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
+	}
+}
+
+if ( ! function_exists( 'get_bloginfo' ) ) {
+	function get_bloginfo( $show = '', $filter = 'raw' ) {
+		unset( $filter );
+		if ( isset( $GLOBALS['hunch_catalog_test']['bloginfo'][ $show ] ) ) {
+			return (string) $GLOBALS['hunch_catalog_test']['bloginfo'][ $show ];
+		}
+		return 'name' === $show ? 'Test Site' : '';
 	}
 }

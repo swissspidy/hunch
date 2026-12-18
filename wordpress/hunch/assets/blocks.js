@@ -7,7 +7,7 @@
   const { registerBlockType } = wp.blocks;
   const { createElement: el, Fragment } = wp.element;
   const { InspectorControls, useBlockProps } = wp.blockEditor;
-  const { PanelBody, RangeControl, SelectControl, TextControl } = wp.components;
+  const { PanelBody, RangeControl, SelectControl, TextControl, ToggleControl } = wp.components;
   const { __ } = wp.i18n;
   const ServerSideRender = wp.serverSideRender;
 
@@ -43,6 +43,21 @@
               min: 1,
               max: 12,
               allowReset: true,
+            }),
+          el(ToggleControl, {
+            label: __('Show featured image', 'hunch'),
+            checked: Boolean(attributes.showImage),
+            onChange: (showImage) => setAttributes({ showImage }),
+          }),
+          name === 'hunch/digest' &&
+            el(TextControl, {
+              label: __('Site context', 'hunch'),
+              help: __(
+                'Optional description of the site for the browser’s summarizer. Defaults to the site title.',
+                'hunch',
+              ),
+              value: attributes.context || '',
+              onChange: (value) => setAttributes({ context: value }),
             }),
         ),
       );
@@ -86,6 +101,15 @@
       true,
     ],
     [
+      'hunch/digest',
+      __('Since your last visit (Hunch)', 'hunch'),
+      __(
+        'Posts published since the reader’s last visit, ranked for them with an optional summary.',
+        'hunch',
+      ),
+      true,
+    ],
+    [
       'hunch/privacy-controls',
       __('Personalization controls (Hunch)', 'hunch'),
       __('Lets readers turn personalization on, pause it, export or forget it.', 'hunch'),
@@ -93,6 +117,21 @@
     ],
   ];
   for (const [name, title, description, withCount] of blocks) {
+    let attributes = {};
+    if (name !== 'hunch/privacy-controls') {
+      attributes = {
+        count: {
+          type: 'number',
+          default: name === 'hunch/for-you' || name === 'hunch/digest' ? 4 : 0,
+        },
+        heading: { type: 'string', default: '' },
+        headingLevel: { type: 'number', default: 2 },
+        showImage: { type: 'boolean', default: false },
+      };
+      if (name === 'hunch/digest') {
+        attributes.context = { type: 'string', default: '' };
+      }
+    }
     registerBlockType(name, {
       apiVersion: 3,
       title,
@@ -100,14 +139,7 @@
       category: 'widgets',
       icon: 'list-view',
       usesContext: ['postId'],
-      attributes:
-        name === 'hunch/privacy-controls'
-          ? {}
-          : {
-              count: { type: 'number', default: name === 'hunch/for-you' ? 4 : 0 },
-              heading: { type: 'string', default: '' },
-              headingLevel: { type: 'number', default: 2 },
-            },
+      attributes,
       edit: edit(name, withCount),
       save: () => null,
     });

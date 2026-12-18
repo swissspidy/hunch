@@ -143,7 +143,7 @@ final class FrontTest extends TestCase {
 		$this->assertStringContainsString( 'h.forget()', $output );
 		$this->assertStringContainsString( 'indexedDB.deleteDatabase("hunch")', $output );
 		$this->assertStringContainsString( 'hunch:forgotten', $output );
-		$this->assertStringContainsString( 'document.querySelectorAll("hunch-for-you").forEach((l) => l.refresh?.())', $output );
+		$this->assertStringContainsString( 'document.querySelectorAll("hunch-for-you, hunch-digest").forEach((l) => l.refresh?.())', $output );
 		$this->assertStringContainsString( 'req.onsuccess = forgotten', $output );
 		$this->assertStringNotContainsString( 'req.onerror', $output );
 		$this->assertLessThan(
