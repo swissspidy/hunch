@@ -14,11 +14,19 @@ function modelKey(config) {
 function load(config) {
   const key = modelKey(config);
   if (loaded && loadedKey === key) return loaded;
+  const previous = loaded;
   loadedKey = key;
   loaded = (async () => {
+    if (previous) {
+      const prev = await previous.catch(() => null);
+      if (prev) {
+        await Promise.resolve(prev.model?.dispose?.()).catch(() => {});
+        await Promise.resolve(prev.tokenizer?.dispose?.()).catch(() => {});
+      }
+    }
     const mod = await import(config.transformersUrl);
     const { id, revision, dtype, file } = config.model;
-    const [tokenizer, model] = await Promise.all([
+    const [tokResult, modResult] = await Promise.allSettled([
       mod.AutoTokenizer.from_pretrained(id, { revision }),
       mod.AutoModel.from_pretrained(id, {
         revision,
@@ -26,7 +34,16 @@ function load(config) {
         ...(file && { model_file_name: file }),
       }),
     ]);
-    return { tokenizer, model };
+    if (tokResult.status === 'rejected' || modResult.status === 'rejected') {
+      if (modResult.status === 'fulfilled') {
+        await Promise.resolve(modResult.value?.dispose?.()).catch(() => {});
+      }
+      if (tokResult.status === 'fulfilled') {
+        await Promise.resolve(tokResult.value?.dispose?.()).catch(() => {});
+      }
+      throw tokResult.status === 'rejected' ? tokResult.reason : modResult.reason;
+    }
+    return { tokenizer: tokResult.value, model: modResult.value };
   })();
   // A failed load (offline, say) is tried again next time.
   loaded.catch(() => {

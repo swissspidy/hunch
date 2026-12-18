@@ -32,7 +32,7 @@ final class Hunch_Writer {
 	 * }
 	 * @return array{manifest: array, removed: string[]}
 	 * @throws LengthException          When the catalog is empty.
-	 * @throws InvalidArgumentException When `max_shard_items` is not positive, or too small for ids that share a hash prefix.
+	 * @throws InvalidArgumentException When `max_shard_items` is not positive, duplicate item ids are present, or `max_shard_items` is too small for ids that share a hash prefix.
 	 * @throws RuntimeException         When a file cannot be written.
 	 */
 	public static function write( array $args ) {
@@ -50,6 +50,14 @@ final class Hunch_Writer {
 		}
 		if ( $max_items < 1 ) {
 			throw new InvalidArgumentException( 'Hunch: max_shard_items must be positive' );
+		}
+		$seen = array();
+		foreach ( $items as $item ) {
+			$id = (string) $item['id'];
+			if ( isset( $seen[ $id ] ) ) {
+				throw new InvalidArgumentException( 'Hunch: duplicate item id ' . $id );
+			}
+			$seen[ $id ] = true;
 		}
 		$space  = Hunch_Format::space_key( $model, $dims );
 		$priors = self::priors( $items );

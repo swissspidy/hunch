@@ -45,7 +45,7 @@
 .hunch-list--personal .hunch-slot {
   position: relative;
   height: 6.3em;
-  padding-inline-end: 2.2em;
+  padding-inline-end: 2.5rem;
 }
 .hunch-slot__because {
   display: block;
@@ -60,14 +60,19 @@
   position: absolute;
   top: 0.3em;
   inset-inline-end: 0;
-  width: 1.8em;
-  height: 1.8em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  width: 2rem;
+  height: 2rem;
   padding: 0;
   border: 1px solid currentColor;
   border-radius: 50%;
   background: transparent;
   color: inherit;
-  opacity: 0.6;
+  opacity: 0.75;
   font: inherit;
   line-height: 1;
   cursor: pointer;

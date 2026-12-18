@@ -136,16 +136,22 @@ final class Hunch_Rest {
 	 * @return WP_REST_Response
 	 */
 	public static function get_input( WP_REST_Request $request ) {
-		$post  = get_post( (int) $request['id'] );
-		$input = Hunch_Catalog::input( $post );
+		$post       = get_post( (int) $request['id'] );
+		$input      = Hunch_Catalog::input( $post );
+		$indexed    = Hunch_Catalog::is_indexed( $post );
+		$embeddable = $indexed
+			|| ( 'future' === $post->post_status
+				&& '' === $post->post_password
+				&& in_array( $post->post_type, (array) Hunch_Settings::get( 'post_types' ), true ) );
 		return rest_ensure_response(
 			array(
-				'id'      => $post->ID,
-				'input'   => $input['input'],
-				'hash'    => $input['hash'],
-				'indexed' => Hunch_Catalog::is_indexed( $post ),
-				'current' => Hunch_Catalog::is_current( $post, $input['hash'] ),
-				'model'   => Hunch_Catalog::model_info(),
+				'id'         => $post->ID,
+				'input'      => $input['input'],
+				'hash'       => $input['hash'],
+				'indexed'    => $indexed,
+				'embeddable' => $embeddable,
+				'current'    => Hunch_Catalog::is_current( $post, $input['hash'] ),
+				'model'      => Hunch_Catalog::model_info(),
 			)
 		);
 	}
@@ -160,14 +166,14 @@ final class Hunch_Rest {
 		$post  = get_post( (int) $request['id'] );
 		$input = Hunch_Catalog::input( $post );
 		if ( ! hash_equals( $input['hash'], (string) $request['hash'] ) ) {
-			return new WP_Error( 'hunch_stale_input', 'The post changed while it was embedded.', array( 'status' => 409 ) );
+			return new WP_Error( 'hunch_stale_input', __( 'The post changed while it was embedded.', 'hunch' ), array( 'status' => 409 ) );
 		}
 		$bytes = Hunch_Catalog::check_vector( $request['vector'] );
 		if ( is_wp_error( $bytes ) ) {
 			return $bytes;
 		}
 		if ( ! Hunch_Catalog::store( $post, $input['hash'], $bytes ) ) {
-			return new WP_Error( 'hunch_store_failed', 'The vector could not be stored.', array( 'status' => 500 ) );
+			return new WP_Error( 'hunch_store_failed', __( 'The vector could not be stored.', 'hunch' ), array( 'status' => 500 ) );
 		}
 		return rest_ensure_response(
 			array(

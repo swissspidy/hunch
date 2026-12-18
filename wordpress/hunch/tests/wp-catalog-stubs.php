@@ -75,9 +75,11 @@ if ( ! function_exists( 'get_post' ) ) {
 
 if ( ! function_exists( 'get_posts' ) ) {
 	function get_posts( array $args = array() ) {
+		$GLOBALS['hunch_catalog_test']['get_posts_args'][] = $args;
 		$types    = isset( $args['post_type'] ) ? (array) $args['post_type'] : array( 'post' );
 		$excluded = isset( $args['post__not_in'] ) ? array_map( 'intval', (array) $args['post__not_in'] ) : array();
 		$limit    = isset( $args['posts_per_page'] ) ? (int) $args['posts_per_page'] : 5;
+		$cat      = isset( $args['cat'] ) ? (int) $args['cat'] : 0;
 		$out      = array();
 		foreach ( $GLOBALS['hunch_catalog_test']['posts'] as $post ) {
 			if ( 'publish' !== $post->post_status || '' !== $post->post_password ) {
@@ -86,7 +88,30 @@ if ( ! function_exists( 'get_posts' ) ) {
 			if ( ! in_array( $post->post_type, $types, true ) || in_array( $post->ID, $excluded, true ) ) {
 				continue;
 			}
+			if ( $cat > 0 ) {
+				$cats = isset( $GLOBALS['hunch_catalog_test']['categories'][ $post->ID ] )
+					? $GLOBALS['hunch_catalog_test']['categories'][ $post->ID ]
+					: array();
+				$in   = false;
+				foreach ( $cats as $term ) {
+					if ( (int) $term->term_id === $cat ) {
+						$in = true;
+						break;
+					}
+				}
+				if ( ! $in ) {
+					continue;
+				}
+			}
 			$out[] = $post;
+		}
+		if ( isset( $args['orderby'] ) && 'comment_count' === $args['orderby'] ) {
+			usort(
+				$out,
+				static function ( $a, $b ) {
+					return $b->comment_count <=> $a->comment_count;
+				}
+			);
 		}
 		return array_slice( $out, 0, $limit );
 	}
@@ -230,8 +255,19 @@ if ( ! function_exists( 'wp_json_encode' ) ) {
 
 if ( ! function_exists( 'apply_filters' ) ) {
 	function apply_filters( $hook, $value, ...$args ) {
-		unset( $hook, $args );
+		if ( ! empty( $GLOBALS['hunch_catalog_test']['filters'][ $hook ] ) ) {
+			foreach ( $GLOBALS['hunch_catalog_test']['filters'][ $hook ] as $callback ) {
+				$value = call_user_func( $callback, $value, ...$args );
+			}
+		}
 		return $value;
+	}
+}
+
+if ( ! function_exists( 'has_filter' ) ) {
+	function has_filter( $hook, $callback = false ) {
+		unset( $callback );
+		return ! empty( $GLOBALS['hunch_catalog_test']['filters'][ $hook ] );
 	}
 }
 
@@ -264,8 +300,9 @@ if ( ! function_exists( 'get_the_terms' ) ) {
 
 if ( ! function_exists( 'get_the_category' ) ) {
 	function get_the_category( $post_id ) {
-		unset( $post_id );
-		return array();
+		return isset( $GLOBALS['hunch_catalog_test']['categories'][ (int) $post_id ] )
+			? $GLOBALS['hunch_catalog_test']['categories'][ (int) $post_id ]
+			: array();
 	}
 }
 
@@ -316,8 +353,14 @@ if ( ! function_exists( 'wp_list_pluck' ) ) {
 }
 
 if ( ! function_exists( 'current_user_can' ) ) {
-	function current_user_can( $cap ) {
-		return ! empty( $GLOBALS['hunch_catalog_test']['caps'][ $cap ] );
+	function current_user_can( $cap, ...$args ) {
+		$entry = isset( $GLOBALS['hunch_catalog_test']['caps'][ $cap ] )
+			? $GLOBALS['hunch_catalog_test']['caps'][ $cap ]
+			: false;
+		if ( is_callable( $entry ) ) {
+			return (bool) call_user_func( $entry, ...$args );
+		}
+		return ! empty( $entry );
 	}
 }
 
@@ -343,6 +386,13 @@ if ( ! function_exists( 'esc_html__' ) ) {
 	function esc_html__( $text, $domain = 'default' ) {
 		unset( $domain );
 		return esc_html( $text );
+	}
+}
+
+if ( ! function_exists( 'esc_html_e' ) ) {
+	function esc_html_e( $text, $domain = 'default' ) {
+		unset( $domain );
+		echo esc_html( $text );
 	}
 }
 
@@ -381,7 +431,9 @@ if ( ! function_exists( '_n' ) ) {
 
 if ( ! function_exists( 'is_singular' ) ) {
 	function is_singular() {
-		return true;
+		return array_key_exists( 'is_singular', $GLOBALS['hunch_catalog_test'] )
+			? (bool) $GLOBALS['hunch_catalog_test']['is_singular']
+			: true;
 	}
 }
 
@@ -394,6 +446,45 @@ if ( ! function_exists( 'in_the_loop' ) ) {
 if ( ! function_exists( 'is_main_query' ) ) {
 	function is_main_query() {
 		return true;
+	}
+}
+
+if ( ! function_exists( 'get_the_ID' ) ) {
+	function get_the_ID() { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid -- matches WP core.
+		$post = $GLOBALS['hunch_catalog_test']['current_post'];
+		return $post instanceof WP_Post ? $post->ID : false;
+	}
+}
+
+if ( ! function_exists( 'get_queried_object' ) ) {
+	function get_queried_object() {
+		return array_key_exists( 'queried_object', $GLOBALS['hunch_catalog_test'] )
+			? $GLOBALS['hunch_catalog_test']['queried_object']
+			: $GLOBALS['hunch_catalog_test']['current_post'];
+	}
+}
+
+if ( ! function_exists( 'wp_unique_id' ) ) {
+	function wp_unique_id( $prefix = '' ) {
+		static $id_counter = 0;
+		return $prefix . (string) ++$id_counter;
+	}
+}
+
+if ( ! function_exists( 'wp_print_inline_script_tag' ) ) {
+	function wp_print_inline_script_tag( $data, $attributes = array() ) {
+		unset( $attributes );
+		echo '<script>' . $data . "</script>\n";
+	}
+}
+
+if ( ! function_exists( 'get_block_wrapper_attributes' ) ) {
+	function get_block_wrapper_attributes( $extra_attributes = array() ) {
+		$parts = array();
+		foreach ( $extra_attributes as $name => $value ) {
+			$parts[] = $name . '="' . esc_attr( $value ) . '"';
+		}
+		return implode( ' ', $parts );
 	}
 }
 

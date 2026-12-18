@@ -25,6 +25,7 @@
  */
 (function () {
   'use strict';
+  const { __, _n, sprintf } = wp.i18n;
   const root = document.getElementById('hunch-index');
   if (!root) return;
   const build = root.querySelector('[data-hunch-build]');
@@ -45,14 +46,26 @@
     let embedded = 0;
     let failed = 0;
     try {
-      status.value = 'Loading the model in this browser (the first time, 200 to 300 MB)…';
+      status.value = __(
+        'Loading the model in this browser (the first time, 200 to 300 MB)…',
+        'hunch',
+      );
       await window.hunchEmbed.load();
       for (;;) {
         if (stopping) break;
         const batch = await wp.apiFetch({ path: `/hunch/v1/pending?after=${after}&limit=8` });
+        if (!batch.done && !(Number(batch.cursor) > after)) {
+          throw new Error(
+            __('The server returned a stalled cursor while scanning posts.', 'hunch'),
+          );
+        }
         for (const post of batch.posts) {
           if (stopping) break;
-          status.value = `Embedding “${post.title}”…`;
+          status.value = sprintf(
+            /* translators: %s: post title */
+            __('Embedding “%s”…', 'hunch'),
+            post.title,
+          );
           try {
             await window.hunchEmbed.store(post);
             embedded++;
@@ -70,21 +83,85 @@
         if (batch.done && !stopping) break;
       }
       if (embedded > 0 || !stopping) {
-        status.value = 'Writing the index…';
-        const state = await wp.apiFetch({ path: '/hunch/v1/regenerate', method: 'POST' });
-        const remaining = [];
-        if (state.pending) remaining.push(`${state.pending} still without a vector`);
-        if (state.stale) remaining.push(`${state.stale} still outdated`);
-        status.value =
-          `${stopping ? 'Stopped. ' : ''}Embedded ${embedded} posts${failed ? `, ${failed} failed` : ''}. ` +
-          `The index has ${state.count} posts${remaining.length ? `, ${remaining.join(', ')}` : ''}.`;
+        status.value = __('Writing the index…', 'hunch');
+        const prefix = stopping ? __('Stopped.', 'hunch') + ' ' : '';
+        const summary = failed
+          ? sprintf(
+              /* translators: 1: embedded post count, 2: failed post count */
+              _n(
+                'Embedded %1$d post, %2$d failed.',
+                'Embedded %1$d posts, %2$d failed.',
+                embedded,
+                'hunch',
+              ),
+              embedded,
+              failed,
+            )
+          : sprintf(
+              /* translators: %d: embedded post count */
+              _n('Embedded %d post.', 'Embedded %d posts.', embedded, 'hunch'),
+              embedded,
+            );
+        try {
+          const state = await wp.apiFetch({ path: '/hunch/v1/regenerate', method: 'POST' });
+          const remaining = [];
+          if (state.pending) {
+            remaining.push(
+              sprintf(
+                /* translators: %d: number of posts without a vector */
+                __('%d still without a vector', 'hunch'),
+                state.pending,
+              ),
+            );
+          }
+          if (state.stale) {
+            remaining.push(
+              sprintf(
+                /* translators: %d: number of outdated posts */
+                __('%d still outdated', 'hunch'),
+                state.stale,
+              ),
+            );
+          }
+          const indexLine = remaining.length
+            ? sprintf(
+                /* translators: 1: indexed post count, 2: comma-separated remaining counts */
+                _n(
+                  'The index has %1$d post, %2$s.',
+                  'The index has %1$d posts, %2$s.',
+                  state.count,
+                  'hunch',
+                ),
+                state.count,
+                remaining.join(', '),
+              )
+            : sprintf(
+                /* translators: %d: indexed post count */
+                _n('The index has %d post.', 'The index has %d posts.', state.count, 'hunch'),
+                state.count,
+              );
+          status.value = `${prefix}${summary} ${indexLine}`;
+        } catch (error) {
+          if (error?.code === 'hunch_busy' || error?.data?.status === 409) {
+            status.value = `${prefix}${summary} ${__(
+              'Index regeneration is already running; another run is scheduled.',
+              'hunch',
+            )}`;
+          } else {
+            throw error;
+          }
+        }
       } else {
-        status.value = 'Stopped.';
+        status.value = __('Stopped.', 'hunch');
       }
       progress.value = stopping ? progress.value : 1;
     } catch (error) {
       console.error(error);
-      status.value = `Hunch: ${error.message || 'the index could not be built'}.`;
+      status.value = sprintf(
+        /* translators: %s: error message */
+        __('Hunch: %s.', 'hunch'),
+        error.message || __('the index could not be built', 'hunch'),
+      );
     } finally {
       build.disabled = false;
       stop.hidden = true;
