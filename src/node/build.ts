@@ -6,7 +6,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   MANIFEST_FORMAT,
@@ -203,7 +203,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   for (const file of await readdir(shardDir)) {
     if (file.endsWith('.hunch') && !keep.has(file)) {
       try {
-        await rm(join(shardDir, file));
+        await unlink(join(shardDir, file));
         removed.push(file);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
