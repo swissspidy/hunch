@@ -5,8 +5,8 @@
  * reproducible (the same items, model and options give byte-identical output).
  */
 
-import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   MANIFEST_FORMAT,
@@ -19,7 +19,7 @@ import {
 } from '../format/manifest.ts';
 import { encodeShard } from '../format/shard.ts';
 import { truncate } from '../rank/vector.ts';
-import { EmbeddingCache } from './cache.ts';
+import { EmbeddingCache, retryTransientFs, writeAtomic } from './cache.ts';
 import { documentInput, type EmbeddingProvider } from './providers/types.ts';
 import { compact } from './sources/feed.ts';
 import type { CatalogItem } from './types.ts';
@@ -202,12 +202,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const removed: string[] = [];
   for (const file of await readdir(shardDir)) {
     if (file.endsWith('.hunch') && !keep.has(file)) {
-      try {
-        await unlink(join(shardDir, file));
-        removed.push(file);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      }
+      if (await unlinkIfPresent(join(shardDir, file))) removed.push(file);
     }
   }
   return {
@@ -305,9 +300,20 @@ function publishedItem(item: CatalogItem, prior: number): ShardItem {
 
 async function readManifest(path: string): Promise<Manifest | undefined> {
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as Manifest;
+    const raw = await retryTransientFs(() => readFile(path, 'utf8'), { maxAttempts: 4 });
+    return JSON.parse(raw) as Manifest;
   } catch {
     return undefined;
+  }
+}
+
+async function unlinkIfPresent(path: string): Promise<boolean> {
+  try {
+    await retryTransientFs(() => unlink(path), { maxAttempts: 4 });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
   }
 }
 
@@ -319,15 +325,4 @@ function slug(text: string): string {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'section'
   );
-}
-
-async function writeAtomic(path: string, data: Uint8Array | string): Promise<void> {
-  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  try {
-    await writeFile(tmp, data);
-    await rename(tmp, path);
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => {});
-    throw error;
-  }
 }

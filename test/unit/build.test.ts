@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { decodeShard } from '../../src/format/shard.ts';
 import { build, computePriors } from '../../src/node/build.ts';
 import { spaceKey } from '../../src/format/manifest.ts';
-import { EmbeddingCache } from '../../src/node/cache.ts';
+import { EmbeddingCache, retryTransientFs, writeAtomic } from '../../src/node/cache.ts';
 import { transformersProvider } from '../../src/node/providers/transformers.ts';
 import { documentInput } from '../../src/node/providers/types.ts';
 import type { CatalogItem } from '../../src/node/types.ts';
@@ -400,4 +400,61 @@ test('concurrent builds pruning stale shards complete cleanly without ENOENT', a
     assert.ok(uniqueRemoved.has(stale), `stale shard ${stale} was not reported in removed`);
     assert.ok(!remaining.includes(stale), `stale shard ${stale} was not pruned`);
   }
+});
+
+test('writeAtomic retries transient EPERM/EBUSY/EACCES rename errors and cleans up temp files on failure', async () => {
+  const dir = await tempDir();
+  const target = join(dir, 'atomic.txt');
+  const transientCodes = ['EPERM', 'EBUSY', 'EACCES'] as const;
+  let attempts = 0;
+
+  await writeAtomic(target, 'ok', async (src, dest) => {
+    const code = transientCodes[attempts++];
+    if (code) {
+      const err = new Error(`simulated ${code}`) as NodeJS.ErrnoException;
+      err.code = code;
+      throw err;
+    }
+    await rename(src, dest);
+  });
+
+  assert.equal(attempts, 4);
+  assert.equal(await readFile(target, 'utf8'), 'ok');
+  assert.deepEqual(
+    (await readdir(dir)).filter((f) => f.endsWith('.tmp')),
+    [],
+  );
+
+  // Non-transient errors (like EISDIR) fail immediately without retrying and remove the temp file.
+  let nonTransientAttempts = 0;
+  await assert.rejects(
+    writeAtomic(join(dir, 'fail.txt'), 'nope', async () => {
+      nonTransientAttempts++;
+      const err = new Error('simulated EISDIR') as NodeJS.ErrnoException;
+      err.code = 'EISDIR';
+      throw err;
+    }),
+    { code: 'EISDIR' },
+  );
+  assert.equal(nonTransientAttempts, 1);
+  assert.deepEqual(
+    (await readdir(dir)).filter((f) => f.endsWith('.tmp')),
+    [],
+  );
+
+  // Persistent transient errors stop after maxAttempts and propagate the error.
+  let exhaustedAttempts = 0;
+  await assert.rejects(
+    retryTransientFs(
+      async () => {
+        exhaustedAttempts++;
+        const err = new Error('persistent EBUSY') as NodeJS.ErrnoException;
+        err.code = 'EBUSY';
+        throw err;
+      },
+      { maxAttempts: 3, initialDelayMs: 1, maxDelayMs: 2 },
+    ),
+    { code: 'EBUSY' },
+  );
+  assert.equal(exhaustedAttempts, 3);
 });
