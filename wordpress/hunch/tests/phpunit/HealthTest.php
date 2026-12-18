@@ -240,10 +240,15 @@ final class HealthTest extends TestCase {
 		$this->assertSame( 'red', $result['badge']['color'] );
 		$this->assertStringContainsString( $this->uploads_dir . '/hunch', $result['description'] );
 
-		// Also verify a missing parent uploads directory reports critical.
-		$GLOBALS['hunch_catalog_test']['uploads_dir'] = $this->uploads_dir . '/does-not-exist';
+		// A missing uploads directory beneath a writable ancestor is fine (wp_mkdir_p creates it).
+		$GLOBALS['hunch_catalog_test']['uploads_dir'] = $this->uploads_dir . '/does-not-exist/nested';
 		$missing_parent_result                        = Hunch_Health::test_index();
-		$this->assertSame( 'critical', $missing_parent_result['status'] );
+		$this->assertSame( 'good', $missing_parent_result['status'] );
+
+		// A missing uploads directory whose nearest existing ancestor is a regular file is critical.
+		$GLOBALS['hunch_catalog_test']['uploads_dir'] = $this->uploads_dir . '/hunch/nested';
+		$blocked_ancestor_result                      = Hunch_Health::test_index();
+		$this->assertSame( 'critical', $blocked_ancestor_result['status'] );
 	}
 
 	public function test_debug_information_exposes_plugin_model_counts_and_build_metadata() {

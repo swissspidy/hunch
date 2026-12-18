@@ -309,18 +309,21 @@ final class Hunch_Health {
 	}
 
 	/**
-	 * Checks whether the catalog directory (or its parent uploads directory if not yet created)
-	 * is writable.
+	 * Checks whether the catalog directory (or its nearest existing ancestor, since
+	 * `Hunch_Catalog::prepare_dir()` creates missing parents with `wp_mkdir_p()`) is writable.
 	 *
 	 * @param string $dir Catalog directory path.
 	 * @return bool
 	 */
 	private static function is_dir_writable( $dir ) {
-		if ( file_exists( $dir ) ) {
-			return is_dir( $dir ) && self::path_is_writable( $dir );
+		if ( ! is_string( $dir ) || '' === $dir ) {
+			return false;
 		}
-		$parent = dirname( $dir );
-		return is_dir( $parent ) && self::path_is_writable( $parent );
+		$path = $dir;
+		while ( ! file_exists( $path ) && ! is_link( $path ) && dirname( $path ) !== $path ) {
+			$path = dirname( $path );
+		}
+		return is_dir( $path ) && self::path_is_writable( $path );
 	}
 
 	/**
