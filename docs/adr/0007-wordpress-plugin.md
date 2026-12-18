@@ -18,9 +18,18 @@ which PHP does well.
 
 ## Decision
 
-The plugin lives in [`wordpress/hunch/`](../../wordpress/hunch/readme.txt): plain PHP, a
-little plain JavaScript for wp-admin (`wp.*` globals, no build step), and the client's
-script-tag bundle, which `npm run wordpress:build` copies in before zipping the plugin.
+The plugin lives in [`wordpress/hunch/`](../../wordpress/hunch/readme.txt) (requiring WordPress
+7.2+ and PHP 7.4+): plain PHP, TypeScript and TSX scripts in `wordpress/hunch/src/` importing
+from `@wordpress/*` (amended after 0.1.0; compiled into `wordpress/hunch/assets/*.js` by the
+repository's existing esbuild, which externalizes `@wordpress/*` and `react/jsx-runtime` to
+WordPress's globals, with no `node_modules` in the plugin), block metadata in
+`wordpress/hunch/blocks/<slug>/block.json` (`apiVersion: 3`), and the client's script-tag bundle
+(`hunch.global.js`). `npm run wordpress:build` compiles the scripts, generates
+`wordpress/hunch/blocks/blocks-manifest.php` for `wp_register_block_metadata_collection()` (so
+`register_block_type_from_metadata()` reads one opcode-cacheable PHP array instead of decoding
+each `block.json` per request, while keeping each `block.json` in the zip for i18n schema
+translation and `wp i18n make-pot`), and zips the plugin, leaving `src/` and `tsconfig.json` out
+of the archive.
 
 ### 1. Embedding happens in the editor's browser
 
@@ -244,9 +253,16 @@ standards, PHP 7.4 compatibility).
 - **Serving the manifest from a REST route:** a PHP request per page view, and the shards'
   relative URLs would resolve against the REST path. Static files in uploads are served by the
   web server or CDN like any image.
-- **A React build for the editor integration:** the plugin needs one subscription to the editor's
-  store and three server-rendered blocks. Plain scripts on the `wp.*` globals avoid a build
-  step and a `node_modules` in the plugin.
+- **`@wordpress/scripts` and a separate `node_modules` in the plugin** (amended after 0.1.0): the
+  plugin originally shipped hand-written JS with no build step, and moved to TypeScript and TSX in
+  `wordpress/hunch/src/` once the editor, controls and worker scripts grew. The `@wordpress/*`
+  packages (and `@types/react` 18, matching WordPress's bundled React) live in the root
+  `devDependencies` for their upstream types, while the repository's existing `esbuild` maps
+  `@wordpress/*` and `react/jsx-runtime` imports to WordPress's `wp.*` and `ReactJSXRuntime`
+  globals — avoiding `@wordpress/scripts`, webpack and a `node_modules` in the plugin.
+  `@wordpress/i18n` uses a direct ESM destructuring shim and emitted scripts stay unminified UTF-8
+  with inline comments so `wp i18n make-pot` still extracts bare `__`/`_n` calls and
+  `translators:` comments.
 
 ## Consequences
 

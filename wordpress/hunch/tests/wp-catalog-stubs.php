@@ -533,6 +533,70 @@ if ( ! function_exists( 'sanitize_key' ) ) {
 	}
 }
 
+if ( ! function_exists( 'plugins_url' ) ) {
+	function plugins_url( $path = '', $plugin = '' ) {
+		unset( $plugin );
+		return 'https://example.com/wp-content/plugins/hunch/' . ltrim( $path, '/' );
+	}
+}
+
+if ( ! function_exists( 'wp_register_script' ) ) {
+	function wp_register_script( $handle, $src, $deps = array(), $ver = false, $args = array() ) {
+		$GLOBALS['hunch_catalog_test']['registered_scripts'][ $handle ] = array(
+			'src'  => $src,
+			'deps' => $deps,
+			'ver'  => $ver,
+			'args' => $args,
+		);
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_add_inline_script' ) ) {
+	function wp_add_inline_script( $handle, $data, $position = 'after' ) {
+		$GLOBALS['hunch_catalog_test']['inline_scripts'][] = array( $handle, $data, $position );
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_set_script_translations' ) ) {
+	function wp_set_script_translations( $handle, $domain = 'default', $path = '' ) {
+		unset( $path );
+		$GLOBALS['hunch_catalog_test']['script_translations'][ $handle ] = $domain;
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_register_style' ) ) {
+	function wp_register_style( $handle, $src, $deps = array(), $ver = false, $media = 'all' ) {
+		unset( $media );
+		$GLOBALS['hunch_catalog_test']['registered_styles'][ $handle ] = array(
+			'src'  => $src,
+			'deps' => $deps,
+			'ver'  => $ver,
+		);
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_register_block_metadata_collection' ) ) {
+	function wp_register_block_metadata_collection( $path, $manifest ) {
+		$GLOBALS['hunch_catalog_test']['block_events'][]      = 'collection';
+		$GLOBALS['hunch_catalog_test']['block_collections'][] = array( $path, $manifest );
+	}
+}
+
+if ( ! function_exists( 'register_block_type_from_metadata' ) ) {
+	function register_block_type_from_metadata( $file_or_folder, $args = array() ) {
+		$GLOBALS['hunch_catalog_test']['block_events'][]      = 'block:' . basename( $file_or_folder );
+		$GLOBALS['hunch_catalog_test']['registered_blocks'][] = array(
+			'path' => $file_or_folder,
+			'args' => $args,
+		);
+		return true;
+	}
+}
+
 if ( ! function_exists( 'get_bloginfo' ) ) {
 	function get_bloginfo( $show = '', $filter = 'raw' ) {
 		unset( $filter );

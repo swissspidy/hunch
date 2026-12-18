@@ -17,8 +17,8 @@ configuration, and keep the two apart. It follows
   erasable syntax (`erasableSyntaxOnly`) and import with `.ts` extensions.
 - **TypeScript 7** (the native compiler) type-checks (`npm run typecheck`) and emits `dist/` with
   declarations (`npm run build`, run by `prepack`). `rewriteRelativeImportExtensions` turns the
-  `.ts` imports into `.js`. esbuild bundles only the script-tag build (`hunch.global.js`) and
-  the size check.
+  `.ts` imports into `.js`. esbuild bundles only the script-tag build (`hunch.global.js`), the
+  WordPress plugin's scripts ([ADR 0007](0007-wordpress-plugin.md)) and the size check.
 - **oxlint with type-aware rules** (`oxlint-tsgolint`), and **knip** for unused files, exports and
   dependencies (`npm run lint`). oxlint also enforces the client's boundary: files under
   `src/format`, `src/rank`, `src/client`, `src/elements`, `src/digest` and `src/query` can import neither `node:*` modules
@@ -50,8 +50,9 @@ configuration, and keep the two apart. It follows
 
 ## Consequences
 
-- No transpile step for development, tests or the CLI from a checkout. Only the npm package is
-  compiled.
+- No transpile step for development, tests or the CLI from a checkout. Only the npm package and
+  the WordPress plugin's scripts are compiled (the plugin's tests and `npm run wordpress:build`
+  invoke esbuild directly).
 - The repository stores no npm token. Publishing needs the `npm` environment and a trusted
   publisher configured on npmjs.com for this workflow. It also needs a maintainer's approval
   for every version.

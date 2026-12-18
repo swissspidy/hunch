@@ -51,101 +51,26 @@ final class Hunch_Front {
 		);
 		wp_set_script_translations( 'hunch-controls', 'hunch' );
 		wp_register_style( 'hunch', plugins_url( 'assets/hunch.css', HUNCH_FILE ), array(), HUNCH_VERSION );
-		wp_register_script( 'hunch-blocks', plugins_url( 'assets/blocks.js', HUNCH_FILE ), array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n', 'wp-server-side-render' ), HUNCH_VERSION, true );
+		wp_register_script( 'hunch-blocks', plugins_url( 'assets/blocks.js', HUNCH_FILE ), array( 'react-jsx-runtime', 'wp-block-editor', 'wp-blocks', 'wp-components', 'wp-i18n', 'wp-server-side-render' ), HUNCH_VERSION, true );
 		wp_set_script_translations( 'hunch-blocks', 'hunch' );
 
-		$common = array(
-			'api_version'           => 3,
-			'editor_script_handles' => array( 'hunch-blocks' ),
-			'style_handles'         => array( 'hunch' ),
-			'category'              => 'widgets',
+		$blocks_dir = HUNCH_DIR . '/blocks';
+		wp_register_block_metadata_collection( $blocks_dir, $blocks_dir . '/blocks-manifest.php' );
+		register_block_type_from_metadata(
+			$blocks_dir . '/related',
+			array( 'render_callback' => array( __CLASS__, 'render_related_block' ) )
 		);
-		register_block_type(
-			'hunch/related',
-			$common + array(
-				'title'           => __( 'Related posts (Hunch)', 'hunch' ),
-				'attributes'      => array(
-					'count'        => array(
-						'type'    => 'number',
-						'default' => 0,
-					),
-					'heading'      => array(
-						'type'    => 'string',
-						'default' => '',
-					),
-					'headingLevel' => array(
-						'type'    => 'number',
-						'default' => 2,
-					),
-					'showImage'    => array(
-						'type'    => 'boolean',
-						'default' => false,
-					),
-				),
-				'uses_context'    => array( 'postId' ),
-				'render_callback' => array( __CLASS__, 'render_related_block' ),
-			)
+		register_block_type_from_metadata(
+			$blocks_dir . '/for-you',
+			array( 'render_callback' => array( __CLASS__, 'render_for_you_block' ) )
 		);
-		register_block_type(
-			'hunch/for-you',
-			$common + array(
-				'title'           => __( 'For you (Hunch)', 'hunch' ),
-				'attributes'      => array(
-					'count'        => array(
-						'type'    => 'number',
-						'default' => 4,
-					),
-					'heading'      => array(
-						'type'    => 'string',
-						'default' => '',
-					),
-					'headingLevel' => array(
-						'type'    => 'number',
-						'default' => 2,
-					),
-					'showImage'    => array(
-						'type'    => 'boolean',
-						'default' => false,
-					),
-				),
-				'render_callback' => array( __CLASS__, 'render_for_you_block' ),
-			)
+		register_block_type_from_metadata(
+			$blocks_dir . '/digest',
+			array( 'render_callback' => array( __CLASS__, 'render_digest_block' ) )
 		);
-		register_block_type(
-			'hunch/digest',
-			$common + array(
-				'title'           => __( 'Since your last visit (Hunch)', 'hunch' ),
-				'attributes'      => array(
-					'count'        => array(
-						'type'    => 'number',
-						'default' => 4,
-					),
-					'heading'      => array(
-						'type'    => 'string',
-						'default' => '',
-					),
-					'headingLevel' => array(
-						'type'    => 'number',
-						'default' => 2,
-					),
-					'showImage'    => array(
-						'type'    => 'boolean',
-						'default' => false,
-					),
-					'context'      => array(
-						'type'    => 'string',
-						'default' => '',
-					),
-				),
-				'render_callback' => array( __CLASS__, 'render_digest_block' ),
-			)
-		);
-		register_block_type(
-			'hunch/privacy-controls',
-			$common + array(
-				'title'           => __( 'Personalization controls (Hunch)', 'hunch' ),
-				'render_callback' => array( __CLASS__, 'render_controls_block' ),
-			)
+		register_block_type_from_metadata(
+			$blocks_dir . '/privacy-controls',
+			array( 'render_callback' => array( __CLASS__, 'render_controls_block' ) )
 		);
 	}
 

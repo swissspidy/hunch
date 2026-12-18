@@ -1,0 +1,37 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "hunch/digest",
+  "title": "Since your last visit (Hunch)",
+  "category": "widgets",
+  "icon": "list-view",
+  "description": "Posts published since the reader’s last visit, ranked for them with an optional summary.",
+  "attributes": {
+    "count": {
+      "type": "number",
+      "default": 4
+    },
+    "heading": {
+      "type": "string",
+      "default": ""
+    },
+    "headingLevel": {
+      "type": "number",
+      "default": 2
+    },
+    "showImage": {
+      "type": "boolean",
+      "default": false
+    },
+    "context": {
+      "type": "string",
+      "default": ""
+    }
+  },
+  "supports": {
+    "html": false
+  },
+  "textdomain": "hunch",
+  "editorScript": "hunch-blocks",
+  "style": "hunch"
+}

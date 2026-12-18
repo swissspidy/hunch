@@ -12,6 +12,19 @@ import { tempDir } from '../helpers.ts';
 
 const execFile = promisify(execFileCb);
 
+function listZipEntries(zip: Buffer): string[] {
+  const names: string[] = [];
+  let offset = 0;
+  while (offset + 30 <= zip.length && zip.readUInt32LE(offset) === 0x04034b50) {
+    const compressedSize = zip.readUInt32LE(offset + 18);
+    const nameLength = zip.readUInt16LE(offset + 26);
+    const extraLength = zip.readUInt16LE(offset + 28);
+    names.push(zip.subarray(offset + 30, offset + 30 + nameLength).toString('utf8'));
+    offset += 30 + nameLength + extraLength + compressedSize;
+  }
+  return names;
+}
+
 function readZipEntry(zip: Buffer, target: string): string {
   let offset = 0;
   while (offset + 30 <= zip.length && zip.readUInt32LE(offset) === 0x04034b50) {
@@ -48,6 +61,33 @@ test('the Playground demo: 32 posts, nightly zip, update.json, and blueprint for
   assert.equal(run.status, 0, run.stderr);
   const zipBytes = await readFile(join(out, 'hunch.zip'));
   assert.ok(zipBytes.length > 10_000);
+  const zipEntries = listZipEntries(zipBytes);
+  for (const asset of [
+    'blocks.js',
+    'controls.js',
+    'editor.js',
+    'embed-worker.js',
+    'embed.js',
+    'hunch.css',
+    'hunch.global.js',
+    'index.js',
+  ]) {
+    assert.ok(zipEntries.includes(`hunch/assets/${asset}`), `missing hunch/assets/${asset}`);
+  }
+  for (const blockFile of [
+    'blocks-manifest.php',
+    'digest/block.json',
+    'for-you/block.json',
+    'privacy-controls/block.json',
+    'related/block.json',
+  ]) {
+    assert.ok(
+      zipEntries.includes(`hunch/blocks/${blockFile}`),
+      `missing hunch/blocks/${blockFile}`,
+    );
+  }
+  assert.ok(!zipEntries.some((name) => name.startsWith('hunch/src/')));
+  assert.ok(!zipEntries.includes('hunch/tsconfig.json'));
   // Stamping the zip leaves the source file in the working tree untouched.
   assert.equal(await readFile('wordpress/hunch/hunch.php', 'utf8'), originalPhp);
 
@@ -75,8 +115,8 @@ test('the Playground demo: 32 posts, nightly zip, update.json, and blueprint for
     version: nightly,
     url: 'https://github.com/swissspidy/hunch',
     package: `https://example.github.io/hunch/wordpress/${versionedName}`,
-    tested: '7.1',
-    requires: '6.5',
+    tested: '7.2',
+    requires: '7.2',
     requires_php: '7.4',
   });
 
