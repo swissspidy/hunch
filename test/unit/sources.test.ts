@@ -207,6 +207,20 @@ test('parsePage preserves apostrophes/quotes in meta attributes and supports rev
   assert.deepEqual(item.tags, ["Rock 'n' Roll", "It's reversed", 'Single "quoted" tag']);
 });
 
+test('parsePage preserves multiline meta content and avoids ReDoS on unclosed meta tags', () => {
+  const multiline =
+    '<meta property="og:title" content="Line 1\nLine 2"><meta property="article:tag" content="Tag\nOne"><title>Fallback</title>';
+  const parsed = parsePage('https://e.com/m', multiline);
+  assert.equal(parsed.title, 'Line 1\nLine 2');
+  assert.deepEqual(parsed.tags, ['Tag\nOne']);
+
+  const adversarial = '<meta content="x" '.repeat(400);
+  const start = performance.now();
+  parsePage('https://e.com/redos', adversarial);
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 50, `expected linear parsing (<50ms), took ${elapsed.toFixed(1)}ms`);
+});
+
 test('RSS ignores non-image enclosures and falls back to media:content', () => {
   const [audioOnly, audioWithMedia] = parseFeed(
     `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>

@@ -86,20 +86,33 @@ function locOf(node: Node): string | undefined {
  * article meta tags, text from `<article>`, `<main>` or `<body>`. The id is the URL.
  */
 export function parsePage(url: string, html: string, lastmod?: string): CatalogItem {
-  const meta = (name: string): string | undefined => {
-    const re = new RegExp(
-      `<meta\\s[^>]*(?:property|name)=(["'])${name}\\1[^>]*content=(["'])((?:(?!\\2).)*)\\2|<meta\\s[^>]*content=(["'])((?:(?!\\4).)*)\\4[^>]*(?:property|name)=(["'])${name}\\6`,
-      'i',
-    );
-    const m = re.exec(html);
-    const value = m?.[3] ?? m?.[5];
-    return value === undefined ? undefined : decodeEntities(value);
-  };
-  const tags = [
-    ...html.matchAll(
-      /<meta\s[^>]*property=(["'])article:tag\1[^>]*content=(["'])((?:(?!\2).)*)\2|<meta\s[^>]*content=(["'])((?:(?!\4).)*)\4[^>]*property=(["'])article:tag\6/gi,
-    ),
-  ].map((m) => decodeEntities((m[3] ?? m[5])!));
+  const metaValues = new Map<string, string>();
+  const tags: string[] = [];
+  for (const match of html.matchAll(/<meta\s([^<>]*)>/gi)) {
+    const attrs = match[1]!;
+    let prop: string | undefined;
+    let name: string | undefined;
+    let content: string | undefined;
+    for (const attr of attrs.matchAll(
+      /(?<=^|[\s"'])([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g,
+    )) {
+      const key = attr[1]!.toLowerCase();
+      const value = attr[2] ?? attr[3]!;
+      if (key === 'property' && prop === undefined) prop = value.toLowerCase();
+      else if (key === 'name' && name === undefined) name = value.toLowerCase();
+      else if (key === 'content' && content === undefined) content = value;
+    }
+    if (content === undefined) continue;
+    const decoded = decodeEntities(content);
+    if (prop !== undefined) {
+      if (!metaValues.has(prop)) metaValues.set(prop, decoded);
+      if (prop === 'article:tag') tags.push(decoded);
+    }
+    if (name !== undefined && !metaValues.has(name)) {
+      metaValues.set(name, decoded);
+    }
+  }
+  const meta = (name: string): string | undefined => metaValues.get(name.toLowerCase());
   const title =
     meta('og:title') ?? htmlToText(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '');
   const body =

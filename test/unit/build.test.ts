@@ -354,3 +354,46 @@ test('transformersProvider.dispose() does not re-throw when loading failed', asy
   await assert.rejects(provider.embed(['hello']));
   await assert.doesNotReject(() => provider.dispose!());
 });
+
+test('concurrent builds pruning stale shards complete cleanly without ENOENT', async () => {
+  const out = await tempDir();
+  const provider = countingProvider(8);
+  // Build 1 creates three shards (s1, s2, s3).
+  const first = await build({
+    items: [
+      { id: 'a1', url: '/a1', title: 'A1', text: 'A1', section: 's1' },
+      { id: 'a2', url: '/a2', title: 'A2', text: 'A2', section: 's2' },
+      { id: 'a3', url: '/a3', title: 'A3', text: 'A3', section: 's3' },
+    ],
+    outDir: out,
+    cacheDir: false,
+    provider,
+    dims: 8,
+  });
+  const staleFiles = new Set(first.manifest.shards.map((s) => s.url.replace(/^shards\//, '')));
+  // Build 2 replaces the manifest with sb so s1/s2/s3 become stale on the next build.
+  await build({
+    items: [{ id: 'b', url: '/b', title: 'B', text: 'B', section: 'sb' }],
+    outDir: out,
+    cacheDir: false,
+    provider,
+    dims: 8,
+  });
+  // Ten concurrent builds all attempt to prune s1/s2/s3 simultaneously.
+  const results = await Promise.all(
+    Array.from({ length: 10 }, () =>
+      build({
+        items: [{ id: 'c', url: '/c', title: 'C', text: 'C', section: 'sc' }],
+        outDir: out,
+        cacheDir: false,
+        provider,
+        dims: 8,
+      }),
+    ),
+  );
+  assert.equal(results.length, 10);
+  const remaining = await readdir(join(out, 'shards'));
+  for (const stale of staleFiles) {
+    assert.ok(!remaining.includes(stale), `stale shard ${stale} was not pruned`);
+  }
+});

@@ -202,8 +202,12 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const removed: string[] = [];
   for (const file of await readdir(shardDir)) {
     if (file.endsWith('.hunch') && !keep.has(file)) {
-      await rm(join(shardDir, file));
-      removed.push(file);
+      try {
+        await rm(join(shardDir, file));
+        removed.push(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
     }
   }
   return {
