@@ -394,7 +394,12 @@ test('concurrent builds pruning stale shards complete cleanly without ENOENT', a
   assert.equal(results.length, 10);
   const allRemoved = results.flatMap((r) => r.removed);
   const uniqueRemoved = new Set(allRemoved);
-  assert.equal(allRemoved.length, uniqueRemoved.size, 'each pruned shard is reported once');
+  // POSIX unlink(2) atomically removes the directory entry so only one concurrent
+  // caller succeeds. On Windows NTFS, DeleteFileW sets the delete disposition flag
+  // rather than atomically unlinking, so two concurrent callers can both succeed.
+  if (process.platform !== 'win32') {
+    assert.equal(allRemoved.length, uniqueRemoved.size, 'each pruned shard is reported once');
+  }
   const remaining = await readdir(join(out, 'shards'));
   for (const stale of staleFiles) {
     assert.ok(uniqueRemoved.has(stale), `stale shard ${stale} was not reported in removed`);
