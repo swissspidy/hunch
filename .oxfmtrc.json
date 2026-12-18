@@ -13,6 +13,6 @@
     "test/fixtures/format-v*/**",
     "wordpress/hunch/composer.lock",
     "wordpress/hunch/vendor/**",
-    "wordpress/hunch/assets/hunch.global.js"
+    "wordpress/hunch/assets/*.js"
   ]
 }

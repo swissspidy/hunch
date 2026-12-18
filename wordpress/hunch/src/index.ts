@@ -1,41 +1,50 @@
 /**
- * Settings → Hunch: rows that only apply to one choice of another setting (`data-hunch-show`,
- * `setting:value`) are hidden while that setting has another value. Without this script, every
- * row shows.
+ * Settings → Hunch: conditional setting rows and the resumable "Build index" runner.
  */
-(function () {
-  'use strict';
-  const rows = document.querySelectorAll('[data-hunch-show]');
+
+import type { PendingBatchResponse, RegenerateResponse, WpRestError } from './types.ts';
+
+function isRestError(error: unknown): error is WpRestError {
+  return typeof error === 'object' && error !== null;
+}
+
+/**
+ * Rows that only apply to one choice of another setting (`data-hunch-show`, `setting:value`) are
+ * hidden while that setting has another value. Without this script, every row shows.
+ */
+function initConditionalRows(): void {
+  const rows = document.querySelectorAll<HTMLElement>('[data-hunch-show]');
   for (const row of rows) {
-    const [key, value] = row.dataset.hunchShow.split(':');
+    const [key, value] = (row.dataset.hunchShow ?? '').split(':');
+    if (!key) continue;
     const select = document.getElementById(`hunch-${key}`);
-    if (!select) continue;
-    const update = () => {
+    if (!(select instanceof HTMLSelectElement)) continue;
+    const update = (): void => {
       row.hidden = select.value !== value;
     };
     select.addEventListener('change', update);
     update();
   }
-})();
+}
 
 /**
- * Settings → Hunch, "Build index": embeds every published post without a current vector, in
- * batches, in this browser, then writes the manifest and shards. Resumable: posts already
- * embedded are skipped, so a stopped or interrupted run continues where it left off.
+ * "Build index": embeds every published post without a current vector, in batches, in this
+ * browser, then writes the manifest and shards. Resumable: posts already embedded are skipped, so
+ * a stopped or interrupted run continues where it left off.
  */
-(function () {
-  'use strict';
+function initIndexBuilder(): void {
   const { __, _n, sprintf } = wp.i18n;
   const root = document.getElementById('hunch-index');
   if (!root) return;
-  const build = root.querySelector('[data-hunch-build]');
-  const stop = root.querySelector('[data-hunch-stop]');
-  const progress = root.querySelector('[data-hunch-progress]');
-  const status = root.querySelector('[data-hunch-status]');
+  const build = root.querySelector<HTMLButtonElement>('[data-hunch-build]');
+  const stop = root.querySelector<HTMLButtonElement>('[data-hunch-stop]');
+  const progress = root.querySelector<HTMLProgressElement>('[data-hunch-progress]');
+  const status = root.querySelector<HTMLOutputElement>('[data-hunch-status]');
+  if (!build || !stop || !progress || !status) return;
   const total = Number(root.dataset.total) || 0;
   let stopping = false;
 
-  async function run() {
+  const run = async (): Promise<void> => {
     stopping = false;
     build.disabled = true;
     stop.hidden = false;
@@ -53,7 +62,9 @@
       await window.hunchEmbed.load();
       for (;;) {
         if (stopping) break;
-        const batch = await wp.apiFetch({ path: `/hunch/v1/pending?after=${after}&limit=8` });
+        const batch = await wp.apiFetch<PendingBatchResponse>({
+          path: `/hunch/v1/pending?after=${after}&limit=8`,
+        });
         if (!batch.done && !(Number(batch.cursor) > after)) {
           throw new Error(
             __('The server returned a stalled cursor while scanning posts.', 'hunch'),
@@ -103,8 +114,11 @@
               embedded,
             );
         try {
-          const state = await wp.apiFetch({ path: '/hunch/v1/regenerate', method: 'POST' });
-          const remaining = [];
+          const state = await wp.apiFetch<RegenerateResponse>({
+            path: '/hunch/v1/regenerate',
+            method: 'POST',
+          });
+          const remaining: string[] = [];
           if (state.pending) {
             remaining.push(
               sprintf(
@@ -142,7 +156,7 @@
               );
           status.value = `${prefix}${summary} ${indexLine}`;
         } catch (error) {
-          if (error?.code === 'hunch_busy' || error?.data?.status === 409) {
+          if (isRestError(error) && (error.code === 'hunch_busy' || error.data?.status === 409)) {
             status.value = `${prefix}${summary} ${__(
               'Index regeneration is already running; another run is scheduled.',
               'hunch',
@@ -157,16 +171,17 @@
       progress.value = stopping ? progress.value : 1;
     } catch (error) {
       console.error(error);
+      const message = isRestError(error) && typeof error.message === 'string' ? error.message : '';
       status.value = sprintf(
         /* translators: %s: error message */
         __('Hunch: %s.', 'hunch'),
-        error.message || __('the index could not be built', 'hunch'),
+        message || __('the index could not be built', 'hunch'),
       );
     } finally {
       build.disabled = false;
       stop.hidden = true;
     }
-  }
+  };
 
   build.addEventListener('click', () => {
     void run();
@@ -174,4 +189,7 @@
   stop.addEventListener('click', () => {
     stopping = true;
   });
-})();
+}
+
+initConditionalRows();
+initIndexBuilder();

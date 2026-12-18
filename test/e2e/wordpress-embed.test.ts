@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { after, before, test } from 'node:test';
 import { chromium, firefox, webkit, type Browser } from 'playwright-core';
+import { bundleWordPress } from '../../scripts/bundle.ts';
 import { BROWSER, DESKTOP } from './site.ts';
 
 const ENGINES = { chromium, firefox, webkit };
@@ -20,6 +21,7 @@ let origin = '';
 let failModelOnce = false;
 
 before(async () => {
+  await bundleWordPress();
   const [embedJs, workerJs] = await Promise.all([
     readFile('wordpress/hunch/assets/embed.js', 'utf8'),
     readFile('wordpress/hunch/assets/embed-worker.js', 'utf8'),

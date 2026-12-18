@@ -7,7 +7,7 @@ eval/.work/
 eval/.cache/
 eval/.data/
 wordpress/hunch/vendor/
-wordpress/hunch/assets/hunch.global.js
+wordpress/hunch/assets/*.js
 wordpress/hunch.zip
 wordpress/hunch/.phpunit.result.cache
 test/fixtures/astro/.astro/

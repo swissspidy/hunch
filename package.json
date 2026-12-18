@@ -68,7 +68,7 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/build.ts",
     "prepack": "npm run build",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p wordpress/hunch/tsconfig.json",
     "lint": "oxlint --type-aware && knip --no-progress",
     "format": "oxfmt",
     "format:check": "oxfmt --check",

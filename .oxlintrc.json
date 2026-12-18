@@ -10,7 +10,7 @@
     "site/dist/**",
     "docs/api/node_modules/**",
     "wordpress/hunch/vendor/**",
-    "wordpress/hunch/assets/hunch.global.js"
+    "wordpress/hunch/assets/*.js"
   ],
   "rules": {
     "typescript/no-floating-promises": [
@@ -63,7 +63,8 @@
         "src/client/**",
         "src/elements/**",
         "src/digest/**",
-        "src/query/**"
+        "src/query/**",
+        "wordpress/hunch/src/**"
       ],
       "rules": {
         "eslint/no-restricted-imports": [
@@ -75,7 +76,13 @@
                 "message": "This file runs in the browser: no Node.js modules (ADR 0001)."
               },
               {
-                "group": ["fast-xml-parser", "@huggingface/*", "../node/*", "../../node/*"],
+                "group": [
+                  "fast-xml-parser",
+                  "@huggingface/*",
+                  "../node/*",
+                  "../../node/*",
+                  "../../../src/node/*"
+                ],
                 "message": "The client has no dependencies and loads no model (ADR 0001)."
               }
             ]
