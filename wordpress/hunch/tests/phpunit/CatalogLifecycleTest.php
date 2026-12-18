@@ -44,6 +44,8 @@ final class CatalogLifecycleTest extends TestCase {
 		require_once $tests_dir . '/class-wp-error-stub.php';
 		require_once $tests_dir . '/class-wp-post-stub.php';
 		require_once $tests_dir . '/class-wp-query-stub.php';
+		require_once $tests_dir . '/class-wp-block-stub.php';
+		require_once $tests_dir . '/class-wp-block-supports-stub.php';
 		require_once $tests_dir . '/class-wp-rest-request-stub.php';
 		require_once $tests_dir . '/class-wp-cli-stub.php';
 		require_once $tests_dir . '/class-wpdb-stub.php';
@@ -946,5 +948,93 @@ final class CatalogLifecycleTest extends TestCase {
 		$reconciled = Hunch_Catalog::status();
 		$this->assertTrue( $reconciled['staleReconciled'] );
 		$this->assertSame( 1, $reconciled['stale'] );
+	}
+
+	public function test_write_deduplicates_duplicate_item_ids() {
+		$p1 = $this->add_post( 1, array( 'guid' => 'https://example.com/?p=shared' ) );
+		$p2 = $this->add_post( 2, array( 'guid' => 'https://example.com/?p=shared' ) );
+		$p3 = $this->add_post( 3, array( 'guid' => 'https://example.com/?p=unique' ) );
+
+		foreach ( array( $p1, $p2, $p3 ) as $i => $post ) {
+			Hunch_Catalog::store( $post, Hunch_Catalog::input( $post )['hash'], $this->sample_vector_bytes( $i + 1 ) );
+		}
+
+		$state = Hunch_Catalog::regenerate_now();
+		$this->assertIsArray( $state );
+		$this->assertSame( 2, $state['count'] );
+	}
+
+	public function test_is_indexed_honors_hunch_is_indexed_filter() {
+		$p1 = $this->add_post( 1 );
+		$p2 = $this->add_post( 2 );
+		$this->assertTrue( Hunch_Catalog::is_indexed( $p1 ) );
+		$this->assertTrue( Hunch_Catalog::is_indexed( $p2 ) );
+
+		$GLOBALS['hunch_catalog_test']['filters']['hunch_is_indexed'][] = static function ( $indexed, $post ) {
+			return ( $post instanceof WP_Post && 2 === $post->ID ) ? false : $indexed;
+		};
+
+		$this->assertTrue( Hunch_Catalog::is_indexed( $p1 ) );
+		$this->assertFalse( Hunch_Catalog::is_indexed( $p2 ) );
+
+		// Excluded post is omitted during catalog write.
+		Hunch_Catalog::store( $p1, Hunch_Catalog::input( $p1 )['hash'], $this->sample_vector_bytes( 1 ) );
+		Hunch_Catalog::store( $p2, Hunch_Catalog::input( $p2 )['hash'], $this->sample_vector_bytes( 2 ) );
+		$state = Hunch_Catalog::regenerate_now();
+		$this->assertIsArray( $state );
+		$this->assertSame( 1, $state['count'] );
+	}
+
+	public function test_store_skips_schedule_for_draft_and_future_posts() {
+		$draft  = $this->add_post( 10, array( 'post_status' => 'draft' ) );
+		$future = $this->add_post( 11, array( 'post_status' => 'future' ) );
+		$pub    = $this->add_post( 12, array( 'post_status' => 'publish' ) );
+
+		$this->assertTrue( Hunch_Catalog::store( $draft, Hunch_Catalog::input( $draft )['hash'], $this->sample_vector_bytes( 1 ) ) );
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		$this->assertTrue( Hunch_Catalog::store( $future, Hunch_Catalog::input( $future )['hash'], $this->sample_vector_bytes( 2 ) ) );
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+		$this->assertTrue( Hunch_Catalog::has_vector( $future ) );
+
+		$this->assertTrue( Hunch_Catalog::store( $pub, Hunch_Catalog::input( $pub )['hash'], $this->sample_vector_bytes( 3 ) ) );
+		$this->assertIsInt( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+	}
+
+	public function test_init_hooks_terms_and_meta_and_schedules_for_indexed_posts() {
+		Hunch_Catalog::init();
+		$hooks = array_column( $GLOBALS['hunch_catalog_test']['actions'], 0 );
+		$this->assertContains( 'set_object_terms', $hooks );
+		$this->assertContains( 'added_post_meta', $hooks );
+		$this->assertContains( 'updated_post_meta', $hooks );
+		$this->assertContains( 'deleted_post_meta', $hooks );
+
+		$pub   = $this->add_post( 1, array( 'post_status' => 'publish' ) );
+		$draft = $this->add_post( 2, array( 'post_status' => 'draft' ) );
+
+		// Unchanged terms or non-indexed post do not schedule.
+		Hunch_Catalog::on_set_object_terms( $pub->ID, array(), array( 1 ), 'category', false, array( 1 ) );
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+		Hunch_Catalog::on_set_object_terms( $draft->ID, array(), array( 2 ), 'category', false, array( 1 ) );
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		// Changed terms on indexed post schedules regeneration.
+		Hunch_Catalog::on_set_object_terms( $pub->ID, array(), array( 2 ), 'category', false, array( 1 ) );
+		$this->assertIsInt( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+		wp_clear_scheduled_hook( Hunch_Catalog::HOOK );
+
+		// Unrelated meta key or draft post do not schedule.
+		Hunch_Catalog::on_post_meta_change( 1, $pub->ID, '_edit_lock' );
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+		Hunch_Catalog::on_post_meta_change( 1, $draft->ID, '_thumbnail_id' );
+		$this->assertFalse( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+
+		// Relevant meta keys on indexed post schedule regeneration.
+		Hunch_Catalog::on_post_meta_change( 1, $pub->ID, '_thumbnail_id' );
+		$this->assertIsInt( wp_next_scheduled( Hunch_Catalog::HOOK ) );
+		wp_clear_scheduled_hook( Hunch_Catalog::HOOK );
+
+		Hunch_Catalog::on_post_meta_change( 2, $pub->ID, '_yoast_wpseo_primary_category' );
+		$this->assertIsInt( wp_next_scheduled( Hunch_Catalog::HOOK ) );
 	}
 }

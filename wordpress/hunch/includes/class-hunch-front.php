@@ -49,8 +49,32 @@ final class Hunch_Front {
 				'strategy'  => 'defer',
 			)
 		);
+		wp_add_inline_script(
+			'hunch-controls',
+			'window.HunchControlsI18n = ' . wp_json_encode(
+				array(
+					'error'                    => __( 'That did not work in this browser.', 'hunch' ),
+					'offNoManifest'            => __( 'Personalization is off. Forget deletes anything stored earlier.', 'hunch' ),
+					'off'                      => __( 'Personalization is off: nothing new is recorded. Forget deletes anything stored earlier.', 'hunch' ),
+					'pause'                    => __( 'Pause', 'hunch' ),
+					'resume'                   => __( 'Resume', 'hunch' ),
+					/* translators: %d: number of items remembered in the browser */
+					'rememberedSingular'       => __( '%d item remembered in this browser.', 'hunch' ),
+					/* translators: %d: number of items remembered in the browser */
+					'rememberedPlural'         => __( '%d items remembered in this browser.', 'hunch' ),
+					/* translators: %d: number of items remembered in the browser */
+					'rememberedPausedSingular' => __( '%d item remembered in this browser (paused).', 'hunch' ),
+					/* translators: %d: number of items remembered in the browser */
+					'rememberedPausedPlural'   => __( '%d items remembered in this browser (paused).', 'hunch' ),
+					'choiceUnavailable'        => __( 'Your choice could not be saved, so personalization stays off.', 'hunch' ),
+					'storageBlocked'           => __( 'This browser did not let the site save your choice, so personalization stays off.', 'hunch' ),
+				)
+			) . ';',
+			'before'
+		);
 		wp_register_style( 'hunch', plugins_url( 'assets/hunch.css', HUNCH_FILE ), array(), HUNCH_VERSION );
-		wp_register_script( 'hunch-blocks', plugins_url( 'assets/blocks.js', HUNCH_FILE ), array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-server-side-render' ), HUNCH_VERSION, true );
+		wp_register_script( 'hunch-blocks', plugins_url( 'assets/blocks.js', HUNCH_FILE ), array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n', 'wp-server-side-render' ), HUNCH_VERSION, true );
+		wp_set_script_translations( 'hunch-blocks', 'hunch' );
 
 		$common = array(
 			'api_version'           => 3,
@@ -63,13 +87,17 @@ final class Hunch_Front {
 			$common + array(
 				'title'           => __( 'Related posts (Hunch)', 'hunch' ),
 				'attributes'      => array(
-					'count'   => array(
+					'count'        => array(
 						'type'    => 'number',
 						'default' => 0,
 					),
-					'heading' => array(
+					'heading'      => array(
 						'type'    => 'string',
 						'default' => '',
+					),
+					'headingLevel' => array(
+						'type'    => 'number',
+						'default' => 2,
 					),
 				),
 				'uses_context'    => array( 'postId' ),
@@ -81,13 +109,17 @@ final class Hunch_Front {
 			$common + array(
 				'title'           => __( 'For you (Hunch)', 'hunch' ),
 				'attributes'      => array(
-					'count'   => array(
+					'count'        => array(
 						'type'    => 'number',
 						'default' => 4,
 					),
-					'heading' => array(
+					'heading'      => array(
 						'type'    => 'string',
 						'default' => '',
+					),
+					'headingLevel' => array(
+						'type'    => 'number',
+						'default' => 2,
 					),
 				),
 				'render_callback' => array( __CLASS__, 'render_for_you_block' ),
@@ -166,8 +198,9 @@ final class Hunch_Front {
 		if ( ! $post || ! Hunch_Catalog::is_indexed( $post ) ) {
 			return '';
 		}
-		$count = empty( $attributes['count'] ) ? (int) Hunch_Settings::get( 'related_count' ) : (int) $attributes['count'];
-		return self::related( $post, $count, isset( $attributes['heading'] ) ? (string) $attributes['heading'] : '', true );
+		$count         = empty( $attributes['count'] ) ? (int) Hunch_Settings::get( 'related_count' ) : (int) $attributes['count'];
+		$heading_level = isset( $attributes['headingLevel'] ) ? (int) $attributes['headingLevel'] : 2;
+		return self::related( $post, $count, isset( $attributes['heading'] ) ? (string) $attributes['heading'] : '', true, $heading_level );
 	}
 
 	/**
@@ -177,18 +210,21 @@ final class Hunch_Front {
 	 * @return string
 	 */
 	public static function render_for_you_block( $attributes ) {
-		$count      = max( 1, min( 12, empty( $attributes['count'] ) ? 4 : (int) $attributes['count'] ) );
-		$heading    = empty( $attributes['heading'] ) ? __( 'For you', 'hunch' ) : (string) $attributes['heading'];
-		$language   = Hunch_Catalog::current_language();
-		$fallback   = get_posts(
-			array(
-				'post_type'           => (array) Hunch_Settings::get( 'post_types' ),
-				'post_status'         => 'publish',
-				'has_password'        => false,
-				'posts_per_page'      => $count,
-				'ignore_sticky_posts' => true,
-			) + Hunch_Catalog::language_query( $language )
-		);
+		$count         = max( 1, min( 12, empty( $attributes['count'] ) ? 4 : (int) $attributes['count'] ) );
+		$heading       = empty( $attributes['heading'] ) ? __( 'For you', 'hunch' ) : (string) $attributes['heading'];
+		$heading_level = isset( $attributes['headingLevel'] ) ? (int) $attributes['headingLevel'] : 2;
+		$language      = Hunch_Catalog::current_language();
+		$query         = array(
+			'post_type'           => (array) Hunch_Settings::get( 'post_types' ),
+			'post_status'         => 'publish',
+			'has_password'        => false,
+			'posts_per_page'      => $count,
+			'ignore_sticky_posts' => true,
+		) + Hunch_Catalog::language_query( $language );
+		if ( 'comments' === Hunch_Settings::get( 'priors' ) ) {
+			$query['orderby'] = 'comment_count';
+		}
+		$fallback   = get_posts( $query );
 		$manifest   = 'off' === Hunch_Settings::get( 'consent' ) ? null : Hunch_Catalog::manifest_url( $language );
 		$attributes = null;
 		if ( $manifest ) {
@@ -198,7 +234,7 @@ final class Hunch_Front {
 				'because'  => __( 'Because you read {title}', 'hunch' ),
 			);
 		}
-		return self::list_markup( 'hunch-for-you', $attributes, $heading, $fallback, true );
+		return self::list_markup( 'hunch-for-you', $attributes, $heading, $fallback, true, $heading_level );
 	}
 
 	/**
@@ -243,8 +279,9 @@ final class Hunch_Front {
 		if ( 'wp-consent-api' !== Hunch_Settings::get( 'consent' ) ) {
 			return;
 		}
+		$manifest = wp_json_encode( (string) Hunch_Catalog::any_manifest_url() );
 		wp_print_inline_script_tag(
-			'document.addEventListener("wp_listen_for_consent_change", (e) => { const v = e.detail?.preferences; if (v === "allow") document.querySelectorAll("hunch-for-you").forEach((l) => l.refresh?.()); if (v !== "deny") return; try { indexedDB.deleteDatabase("hunch").onsuccess = () => document.dispatchEvent(new Event("hunch:forgotten")); } catch {} });'
+			'document.addEventListener("wp_listen_for_consent_change", (e) => { const v = e.detail?.preferences; const refresh = () => document.querySelectorAll("hunch-for-you").forEach((l) => l.refresh?.()); if (v === "allow") refresh(); if (v !== "deny") return; const done = () => { document.dispatchEvent(new Event("hunch:forgotten")); refresh(); }; const del = () => { try { const req = indexedDB.deleteDatabase("hunch"); req.onsuccess = done; req.onerror = done; } catch { done(); } }; const m = ' . $manifest . '; if (m && window.Hunch?.shared) { window.Hunch.shared(m).then((h) => h.forget()).then(done, del); } else { del(); } });'
 		);
 	}
 
@@ -269,13 +306,14 @@ final class Hunch_Front {
 	 * similarity in the browser. With Polylang, both come from the post's language only: its
 	 * catalog holds no other language, so none of the post's translations either.
 	 *
-	 * @param WP_Post $post    The post.
-	 * @param int     $count   Slots.
-	 * @param string  $heading Heading.
-	 * @param bool    $block   Rendered as a block (with the block's wrapper attributes).
+	 * @param WP_Post $post          The post.
+	 * @param int     $count         Slots.
+	 * @param string  $heading       Heading.
+	 * @param bool    $block         Rendered as a block (with the block's wrapper attributes).
+	 * @param int     $heading_level Heading level (2-6).
 	 * @return string
 	 */
-	private static function related( WP_Post $post, $count, $heading, $block ) {
+	private static function related( WP_Post $post, $count, $heading, $block, $heading_level = 2 ) {
 		$count    = max( 1, min( 12, $count ) );
 		$types    = (array) Hunch_Settings::get( 'post_types' );
 		$language = Hunch_Catalog::post_language( $post );
@@ -290,7 +328,8 @@ final class Hunch_Front {
 			'ignore_sticky_posts' => true,
 		) + Hunch_Catalog::language_query( $language );
 		$section  = Hunch_Catalog::section( $post );
-		$category = 'category' === Hunch_Settings::get( 'sections' ) && $section ? get_cat_ID( $section ) : 0;
+		$term     = 'category' === Hunch_Settings::get( 'sections' ) ? Hunch_Catalog::primary_category( $post ) : null;
+		$category = $term ? (int) $term->term_id : 0;
 		$fallback = $category ? get_posts( $query + array( 'cat' => $category ) ) : array();
 		// With "same section only", the browser shows nothing from other sections, so neither does
 		// the fallback.
@@ -317,20 +356,21 @@ final class Hunch_Front {
 				$attributes['sections'] = 'same';
 			}
 		}
-		return self::list_markup( 'hunch-related', $attributes, '' === $heading ? __( 'Related', 'hunch' ) : $heading, $fallback, $block );
+		return self::list_markup( 'hunch-related', $attributes, '' === $heading ? __( 'Related', 'hunch' ) : $heading, $fallback, $block, $heading_level );
 	}
 
 	/**
 	 * A list of posts in slots, wrapped in an Hunch component when there is a manifest.
 	 *
-	 * @param string     $element    `hunch-related` or `hunch-for-you`.
-	 * @param array|null $attributes The component's attributes, or null for the list alone.
-	 * @param string     $heading    Heading.
-	 * @param WP_Post[]  $posts      The fallback posts.
-	 * @param bool       $block      Rendered as a block: the block's wrapper attributes apply.
+	 * @param string     $element       `hunch-related` or `hunch-for-you`.
+	 * @param array|null $attributes    The component's attributes, or null for the list alone.
+	 * @param string     $heading       Heading.
+	 * @param WP_Post[]  $posts         The fallback posts.
+	 * @param bool       $block         Rendered as a block: the block's wrapper attributes apply.
+	 * @param int        $heading_level Heading level (2-6).
 	 * @return string
 	 */
-	private static function list_markup( $element, $attributes, $heading, array $posts, $block ) {
+	private static function list_markup( $element, $attributes, $heading, array $posts, $block, $heading_level = 2 ) {
 		if ( ! $posts ) {
 			return '';
 		}
@@ -376,11 +416,15 @@ final class Hunch_Front {
 		if ( $personal ) {
 			$close = sprintf( '<span class="hunch-list__announce" data-hunch-announce aria-live="polite" data-message="%s"></span>', esc_attr__( 'Hidden. You will see fewer posts like it.', 'hunch' ) ) . $close;
 		}
-		$class   = 'hunch-list ' . ( 'hunch-related' === $element ? 'hunch-related' : 'hunch-for-you' ) . ( $personal ? ' hunch-list--personal' : '' );
-		$wrapper = $block && WP_Block_Supports::$block_to_render ? get_block_wrapper_attributes( array( 'class' => $class ) ) : 'class="' . esc_attr( $class ) . '"';
+		$class      = 'hunch-list ' . ( 'hunch-related' === $element ? 'hunch-related' : 'hunch-for-you' ) . ( $personal ? ' hunch-list--personal' : '' );
+		$wrapper    = $block && WP_Block_Supports::$block_to_render ? get_block_wrapper_attributes( array( 'class' => $class ) ) : 'class="' . esc_attr( $class ) . '"';
+		$level      = max( 2, min( 6, (int) $heading_level ) );
+		$heading_id = wp_unique_id( 'hunch-heading-' );
 		return sprintf(
-			'<section %1$s><h2 class="hunch-list__heading">%2$s</h2>%3$s<ol class="hunch-list__items">%4$s</ol>%5$s</section>',
+			'<section %1$s aria-labelledby="%2$s"><h%3$d id="%2$s" class="hunch-list__heading">%4$s</h%3$d>%5$s<ol class="hunch-list__items" role="list">%6$s</ol>%7$s</section>',
 			$wrapper,
+			esc_attr( $heading_id ),
+			$level,
 			esc_html( $heading ),
 			$open,
 			$slots,

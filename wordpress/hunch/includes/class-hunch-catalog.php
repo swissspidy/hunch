@@ -42,6 +42,10 @@ final class Hunch_Catalog {
 		add_action( 'transition_post_status', array( __CLASS__, 'on_transition' ), 10, 3 );
 		add_action( 'wp_after_insert_post', array( __CLASS__, 'on_after_insert' ), 10, 2 );
 		add_action( 'deleted_post', array( __CLASS__, 'on_deleted_post' ), 10, 2 );
+		add_action( 'set_object_terms', array( __CLASS__, 'on_set_object_terms' ), 10, 6 );
+		add_action( 'added_post_meta', array( __CLASS__, 'on_post_meta_change' ), 10, 3 );
+		add_action( 'updated_post_meta', array( __CLASS__, 'on_post_meta_change' ), 10, 3 );
+		add_action( 'deleted_post_meta', array( __CLASS__, 'on_post_meta_change' ), 10, 3 );
 		add_action( 'wp_update_comment_count', array( __CLASS__, 'on_comment_count' ) );
 		add_action( 'add_option_' . Hunch_Settings::OPTION, array( __CLASS__, 'on_settings_change' ) );
 		add_action( 'update_option_' . Hunch_Settings::OPTION, array( __CLASS__, 'on_settings_change' ) );
@@ -109,11 +113,18 @@ final class Hunch_Catalog {
 	 * @return bool
 	 */
 	public static function is_indexed( $post ) {
-		$post = get_post( $post );
-		return $post instanceof WP_Post
+		$post    = get_post( $post );
+		$indexed = $post instanceof WP_Post
 			&& 'publish' === $post->post_status
 			&& '' === $post->post_password
 			&& in_array( $post->post_type, (array) Hunch_Settings::get( 'post_types' ), true );
+		/**
+		 * Filters whether a post belongs in the Hunch catalog.
+		 *
+		 * @param bool         $indexed Whether the post is indexed.
+		 * @param WP_Post|null $post    The post.
+		 */
+		return (bool) apply_filters( 'hunch_is_indexed', $indexed, $post );
 	}
 
 	/**
@@ -235,24 +246,32 @@ final class Hunch_Catalog {
 		$dims  = self::model()['nativeDims'];
 		$bytes = is_string( $base64 ) ? base64_decode( $base64, true ) : false; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- binary vector data.
 		if ( false === $bytes || strlen( $bytes ) !== $dims * 4 ) {
-			return new WP_Error( 'hunch_bad_vector', sprintf( 'The vector must be %d float32 values, base64-encoded.', $dims ), array( 'status' => 400 ) );
+			return new WP_Error(
+				'hunch_bad_vector',
+				sprintf(
+					/* translators: %d: number of float32 values */
+					__( 'The vector must be %d float32 values, base64-encoded.', 'hunch' ),
+					$dims
+				),
+				array( 'status' => 400 )
+			);
 		}
 		$sum = 0.0;
 		foreach ( unpack( 'g*', $bytes ) as $x ) {
 			if ( ! is_finite( $x ) ) {
-				return new WP_Error( 'hunch_bad_vector', 'The vector has a non-finite component.', array( 'status' => 400 ) );
+				return new WP_Error( 'hunch_bad_vector', __( 'The vector has a non-finite component.', 'hunch' ), array( 'status' => 400 ) );
 			}
 			$sum += $x * $x;
 		}
 		if ( ! ( $sum > 0 ) || ! is_finite( $sum ) ) {
-			return new WP_Error( 'hunch_bad_vector', 'The vector is zero.', array( 'status' => 400 ) );
+			return new WP_Error( 'hunch_bad_vector', __( 'The vector is zero.', 'hunch' ), array( 'status' => 400 ) );
 		}
 		return $bytes;
 	}
 
 	/**
 	 * Stores a post's vector with the hash of the input it was made from, and schedules a
-	 * regeneration.
+	 * regeneration when the post is indexed.
 	 *
 	 * @param WP_Post $post  The post.
 	 * @param string  $hash  The input hash.
@@ -286,7 +305,9 @@ final class Hunch_Catalog {
 			delete_post_meta( $post->ID, self::META_STALE );
 		}
 		self::clear_status_cache();
-		self::schedule();
+		if ( self::is_indexed( $fresh instanceof WP_Post ? $fresh : $post ) ) {
+			self::schedule();
+		}
 		return true;
 	}
 
@@ -585,6 +606,43 @@ final class Hunch_Catalog {
 	}
 
 	/**
+	 * A post's terms (categories, tags) changed: rebuild the catalog when the post is indexed.
+	 *
+	 * @param int        $object_id  Object ID.
+	 * @param array      $terms      An array of object term IDs or slugs.
+	 * @param array      $tt_ids     An array of term taxonomy IDs.
+	 * @param string     $taxonomy   Taxonomy slug.
+	 * @param bool       $append     Whether to append new terms to the old terms.
+	 * @param array|null $old_tt_ids Old array of term taxonomy IDs.
+	 */
+	public static function on_set_object_terms( $object_id, $terms = array(), $tt_ids = array(), $taxonomy = '', $append = false, $old_tt_ids = null ) {
+		unset( $terms, $taxonomy, $append );
+		if ( is_array( $old_tt_ids ) && $tt_ids === $old_tt_ids ) {
+			return;
+		}
+		if ( self::is_indexed( (int) $object_id ) ) {
+			self::schedule();
+		}
+	}
+
+	/**
+	 * A post's featured image or primary category changed: rebuild the catalog when indexed.
+	 *
+	 * @param int|string[] $meta_id  Meta ID (or array of IDs on delete).
+	 * @param int          $post_id  Post ID.
+	 * @param string       $meta_key Meta key.
+	 */
+	public static function on_post_meta_change( $meta_id, $post_id, $meta_key ) {
+		unset( $meta_id );
+		if ( ! in_array( $meta_key, array( '_thumbnail_id', '_yoast_wpseo_primary_category' ), true ) ) {
+			return;
+		}
+		if ( self::is_indexed( (int) $post_id ) ) {
+			self::schedule();
+		}
+	}
+
+	/**
 	 * The directory and URL of the published files: `uploads/hunch/`, and with Polylang one
 	 * directory in it per language, such as `uploads/hunch/de/`.
 	 *
@@ -681,6 +739,26 @@ final class Hunch_Catalog {
 	}
 
 	/**
+	 * A post's primary category (Yoast SEO's, where set, else the first), or null when it has none.
+	 *
+	 * @param WP_Post $post The post.
+	 * @return WP_Term|null
+	 */
+	public static function primary_category( WP_Post $post ) {
+		$primary    = (int) get_post_meta( $post->ID, '_yoast_wpseo_primary_category', true );
+		$categories = get_the_category( $post->ID );
+		if ( ! is_array( $categories ) || ! $categories ) {
+			return null;
+		}
+		foreach ( $categories as $category ) {
+			if ( (int) $category->term_id === $primary ) {
+				return $category;
+			}
+		}
+		return $categories[0];
+	}
+
+	/**
 	 * A post's section: its primary category (Yoast SEO's, where set, else the first), unless
 	 * sections are off.
 	 *
@@ -690,17 +768,7 @@ final class Hunch_Catalog {
 	public static function section( WP_Post $post ) {
 		$section = null;
 		if ( 'category' === Hunch_Settings::get( 'sections' ) ) {
-			$term       = null;
-			$primary    = (int) get_post_meta( $post->ID, '_yoast_wpseo_primary_category', true );
-			$categories = get_the_category( $post->ID );
-			foreach ( $categories as $category ) {
-				if ( $category->term_id === $primary ) {
-					$term = $category;
-				}
-			}
-			if ( ! $term && $categories ) {
-				$term = $categories[0];
-			}
+			$term    = self::primary_category( $post );
 			$section = $term ? html_entity_decode( $term->name, ENT_QUOTES, 'UTF-8' ) : null;
 		}
 		/**
@@ -770,7 +838,7 @@ final class Hunch_Catalog {
 		$token = self::lock();
 		if ( null === $token ) {
 			self::schedule();
-			return new WP_Error( 'hunch_busy', 'A regeneration is running.', array( 'status' => 409 ) );
+			return new WP_Error( 'hunch_busy', __( 'A regeneration is running.', 'hunch' ), array( 'status' => 409 ) );
 		}
 		try {
 			$state = self::write();
@@ -837,6 +905,7 @@ final class Hunch_Catalog {
 		$groups      = array_fill_keys( $keys, array() );
 		$items       = array();
 		$rows        = array();
+		$seen_ids    = array();
 		$pending     = 0;
 		$stale       = 0;
 		// Newest first: the catalog order, and so the cold-start order unless comments decide.
@@ -865,6 +934,9 @@ final class Hunch_Catalog {
 				break;
 			}
 			foreach ( $query->posts as $post ) {
+				if ( ! self::is_indexed( $post ) ) {
+					continue;
+				}
 				$vector = get_post_meta( $post->ID, self::META_VECTOR, true );
 				if ( '' === $vector || get_post_meta( $post->ID, self::META_MODEL, true ) !== $model_key ) {
 					++$pending;
@@ -875,11 +947,17 @@ final class Hunch_Catalog {
 					++$pending;
 					continue;
 				}
+				$item = self::item( $post );
+				$id   = (string) $item['id'];
+				if ( isset( $seen_ids[ $id ] ) ) {
+					continue;
+				}
+				$seen_ids[ $id ] = true;
 				if ( self::sync_stale_meta( $post, self::input( $post )['hash'] ) ) {
 					++$stale;
 				}
 				$index    = count( $items );
-				$items[]  = self::item( $post );
+				$items[]  = $item;
 				$rows[]   = Hunch_Shard::row( array_values( unpack( 'g*', $bytes ) ), (int) $settings['dims'], $settings['quantization'] );
 				$language = $languages ? self::post_language( $post ) : '';
 				foreach ( ( null === $language ? $keys : array( $language ) ) as $key ) {

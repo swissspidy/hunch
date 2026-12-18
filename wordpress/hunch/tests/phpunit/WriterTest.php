@@ -187,4 +187,17 @@ final class WriterTest extends TestCase {
 		$this->expectException( LengthException::class );
 		$this->write( array() );
 	}
+
+	public function test_duplicate_item_ids_are_an_error() {
+		$items   = $this->items();
+		$items[] = array(
+			'id'      => '1',
+			'url'     => '/1-dup/',
+			'title'   => 'Duplicate One',
+			'section' => 'Food',
+		);
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'duplicate item id 1' );
+		$this->write( $items );
+	}
 }
