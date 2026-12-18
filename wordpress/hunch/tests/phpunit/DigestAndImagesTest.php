@@ -128,7 +128,7 @@ final class DigestAndImagesTest extends TestCase {
 		$html = Hunch_Front::render_digest_block( array() );
 
 		$this->assertStringContainsString( 'class="hunch-list hunch-digest"', $html );
-		$this->assertStringContainsString( '<h2 class="hunch-list__heading">Since your last visit</h2>', $html );
+		$this->assertMatchesRegularExpression( '/<section[^>]+aria-labelledby="(hunch-heading-\d+)"><h2 id="\1" class="hunch-list__heading">Since your last visit<\/h2>/', $html );
 		$this->assertStringContainsString( '<hunch-digest manifest="https://example.com/wp-content/uploads/hunch/manifest.json?v=', $html );
 		$this->assertStringContainsString( 'context="My Tech Blog"', $html );
 		$this->assertStringContainsString( '<p class="hunch-digest__summary" data-hunch-summary></p>', $html );
@@ -148,13 +148,14 @@ final class DigestAndImagesTest extends TestCase {
 
 		$html = Hunch_Front::render_digest_block(
 			array(
-				'heading' => 'What you missed',
-				'context' => 'A weekly newsletter on WordPress',
-				'count'   => 2,
+				'heading'      => 'What you missed',
+				'headingLevel' => 3,
+				'context'      => 'A weekly newsletter on WordPress',
+				'count'        => 2,
 			)
 		);
 
-		$this->assertStringContainsString( '<h2 class="hunch-list__heading">What you missed</h2>', $html );
+		$this->assertMatchesRegularExpression( '/<section[^>]+aria-labelledby="(hunch-heading-\d+)"><h3 id="\1" class="hunch-list__heading">What you missed<\/h3>/', $html );
 		$this->assertStringContainsString( 'context="A weekly newsletter on WordPress"', $html );
 		$this->assertSame( 2, substr_count( $html, 'data-hunch-slot' ) );
 
@@ -294,8 +295,8 @@ final class DigestAndImagesTest extends TestCase {
 			)
 		);
 
-		$this->assertStringContainsString(
-			'<h2 class="hunch-list__heading">&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;News&quot;</h2>',
+		$this->assertMatchesRegularExpression(
+			'/<section[^>]+aria-labelledby="(hunch-heading-\d+)"><h2 id="\1" class="hunch-list__heading">&lt;script&gt;alert\(1\)&lt;\/script&gt; &amp; &quot;News&quot;<\/h2>/',
 			$html
 		);
 		$this->assertStringContainsString(

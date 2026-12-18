@@ -1,0 +1,288 @@
+<?php
+/**
+ * Tests for Hunch_Front: consent_js(), consent_cleanup(), related() category entities,
+ * render_related_block(), render_for_you_block(), render_controls_block(), and page_element().
+ *
+ * @package Hunch
+ */
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * @runClassInSeparateProcess
+ * @preserveGlobalState disabled
+ */
+final class FrontTest extends TestCase {
+
+	/** @var string */
+	private $uploads_dir = '';
+
+	protected function setUp(): void {
+		$this->uploads_dir = sys_get_temp_dir() . '/hunch-front-test-' . bin2hex( random_bytes( 6 ) );
+		mkdir( $this->uploads_dir, 0755, true );
+
+		if ( ! defined( 'ABSPATH' ) ) {
+			define( 'ABSPATH', dirname( __DIR__, 2 ) . '/' );
+		}
+		if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
+			define( 'MINUTE_IN_SECONDS', 60 );
+		}
+
+		$tests_dir = dirname( __DIR__ );
+		require_once $tests_dir . '/class-wp-error-stub.php';
+		require_once $tests_dir . '/class-wp-post-stub.php';
+		require_once $tests_dir . '/class-wp-query-stub.php';
+		require_once $tests_dir . '/class-wp-block-stub.php';
+		require_once $tests_dir . '/class-wp-block-supports-stub.php';
+		require_once $tests_dir . '/class-wpdb-stub.php';
+		require_once $tests_dir . '/wp-catalog-stubs.php';
+
+		$includes = dirname( $tests_dir ) . '/includes';
+		require_once $includes . '/class-hunch-settings.php';
+		require_once $includes . '/class-hunch-catalog.php';
+		require_once $includes . '/class-hunch-front.php';
+
+		$GLOBALS['hunch_catalog_test'] = array(
+			'options'         => array(),
+			'transients'      => array(),
+			'posts'           => array(),
+			'meta'            => array(),
+			'queries'         => array(),
+			'get_posts_args'  => array(),
+			'categories'      => array(),
+			'filters'         => array(),
+			'cron'            => array(),
+			'cron_clears'     => 0,
+			'runtime_flushes' => 0,
+			'actions'         => array(),
+			'caps'            => array(),
+			'screen'          => null,
+			'current_post'    => null,
+			'is_singular'     => true,
+			'styles'          => array(),
+			'scripts'         => array(),
+			'uploads_dir'     => $this->uploads_dir,
+		);
+		$GLOBALS['wpdb']               = new Hunch_Test_WPDB(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- isolated test stub.
+	}
+
+	protected function tearDown(): void {
+		@rmdir( $this->uploads_dir );
+	}
+
+	private function add_post( $id, array $props = array() ) {
+		$post = new WP_Post(
+			array_merge(
+				array(
+					'ID'           => $id,
+					'post_type'    => 'post',
+					'post_status'  => 'publish',
+					'post_title'   => 'Post ' . $id,
+					'post_content' => 'Body ' . $id,
+					'guid'         => 'https://example.com/?p=' . $id,
+				),
+				$props
+			)
+		);
+		$GLOBALS['hunch_catalog_test']['posts'][ $id ] = $post;
+		return $post;
+	}
+
+	public function test_consent_js_covers_all_six_modes() {
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'always' ) );
+		$this->assertSame( 'true', Hunch_Front::consent_js() );
+
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'off' ) );
+		$this->assertSame( 'false', Hunch_Front::consent_js() );
+
+		update_option(
+			Hunch_Settings::OPTION,
+			array(
+				'consent'        => 'cookie',
+				'consent_cookie' => 'cmp_ok=1',
+			)
+		);
+		$this->assertStringContainsString( '"cmp_ok=1"', Hunch_Front::consent_js() );
+		$this->assertStringContainsString( 'document.cookie', Hunch_Front::consent_js() );
+
+		update_option(
+			Hunch_Settings::OPTION,
+			array(
+				'consent'          => 'function',
+				'consent_function' => 'cmp.allows',
+			)
+		);
+		$fn = Hunch_Front::consent_js();
+		$this->assertStringContainsString( '["cmp"]', $fn );
+		$this->assertStringContainsString( '"allows"', $fn );
+		$this->assertStringContainsString( 'f.call(o)', $fn );
+
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'wp-consent-api' ) );
+		$api = Hunch_Front::consent_js();
+		$this->assertStringContainsString( 'wp_has_consent', $api );
+		$this->assertStringContainsString( '_preferences=allow', $api );
+
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'optin' ) );
+		$this->assertStringContainsString( 'localStorage.getItem("hunch-consent") === "yes"', Hunch_Front::consent_js() );
+	}
+
+	public function test_consent_cleanup_only_prints_for_wp_consent_api_and_refreshes_on_deny() {
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'optin' ) );
+		ob_start();
+		Hunch_Front::consent_cleanup();
+		$this->assertSame( '', (string) ob_get_clean() );
+
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'wp-consent-api' ) );
+		update_option( Hunch_Catalog::STATE, array( 'version' => 'abc123' ) );
+		ob_start();
+		Hunch_Front::consent_cleanup();
+		$output = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'wp_listen_for_consent_change', $output );
+		$this->assertStringContainsString( 'window.Hunch?.shared', $output );
+		$this->assertStringContainsString( 'h.forget()', $output );
+		$this->assertStringContainsString( 'indexedDB.deleteDatabase("hunch")', $output );
+		$this->assertStringContainsString( 'hunch:forgotten', $output );
+		$this->assertStringContainsString( 'document.querySelectorAll("hunch-for-you, hunch-digest").forEach((l) => l.refresh?.())', $output );
+		$this->assertStringContainsString( 'req.onsuccess = forgotten', $output );
+		$this->assertStringNotContainsString( 'req.onerror', $output );
+		$this->assertLessThan(
+			strpos( $output, 'window.Hunch?.shared' ),
+			strpos( $output, 'indexedDB.deleteDatabase("hunch")' )
+		);
+	}
+
+	public function test_render_related_block_uses_primary_category_term_id_for_html_entity_names() {
+		$food_and_drink = (object) array(
+			'term_id' => 42,
+			'name'    => 'Food &amp; Drink',
+		);
+		$other_cat      = (object) array(
+			'term_id' => 99,
+			'name'    => 'Travel',
+		);
+
+		$current = $this->add_post( 1, array( 'post_title' => 'Current Post' ) );
+		$same    = $this->add_post( 2, array( 'post_title' => 'Same Category Post' ) );
+		$other   = $this->add_post( 3, array( 'post_title' => 'Other Category Post' ) );
+
+		$GLOBALS['hunch_catalog_test']['categories'][ $current->ID ] = array( $food_and_drink );
+		$GLOBALS['hunch_catalog_test']['categories'][ $same->ID ]    = array( $food_and_drink );
+		$GLOBALS['hunch_catalog_test']['categories'][ $other->ID ]   = array( $other_cat );
+
+		update_option(
+			Hunch_Settings::OPTION,
+			array(
+				'sections'     => 'category',
+				'related_same' => true,
+			)
+		);
+		update_option( Hunch_Catalog::STATE, array( 'version' => 'v1' ) );
+		update_post_meta( $current->ID, Hunch_Catalog::META_MODEL, Hunch_Catalog::model_key() );
+		update_post_meta( $current->ID, Hunch_Catalog::META_VECTOR, 'vec' );
+
+		$block = new WP_Block( array( 'postId' => $current->ID ) );
+		$html  = Hunch_Front::render_related_block(
+			array(
+				'count'        => 4,
+				'heading'      => 'More Food & Drink',
+				'headingLevel' => 3,
+			),
+			'',
+			$block
+		);
+
+		// Should query cat=42 directly via primary_category() even though get_cat_ID() returns 0.
+		$this->assertSame( 42, $GLOBALS['hunch_catalog_test']['get_posts_args'][0]['cat'] );
+		$this->assertStringContainsString( 'Same Category Post', $html );
+		$this->assertStringNotContainsString( 'Other Category Post', $html );
+		$this->assertStringContainsString( 'section="Food &amp; Drink"', $html );
+		$this->assertStringContainsString( 'sections="same"', $html );
+		$this->assertStringContainsString( 'role="list"', $html );
+		$this->assertMatchesRegularExpression( '/<section[^>]+aria-labelledby="(hunch-heading-\d+)"><h3 id="\1" class="hunch-list__heading">More Food &amp; Drink<\/h3>/', $html );
+	}
+
+	public function test_render_for_you_block_respects_priors_comments_and_heading_level() {
+		$this->add_post(
+			10,
+			array(
+				'post_title'    => 'Few Comments',
+				'comment_count' => 1,
+			)
+		);
+		$this->add_post(
+			11,
+			array(
+				'post_title'    => 'Many Comments',
+				'comment_count' => 50,
+			)
+		);
+		update_option(
+			Hunch_Settings::OPTION,
+			array(
+				'priors'  => 'comments',
+				'consent' => 'optin',
+			)
+		);
+		update_option( Hunch_Catalog::STATE, array( 'version' => 'v2' ) );
+
+		$html = Hunch_Front::render_for_you_block(
+			array(
+				'count'        => 2,
+				'heading'      => 'Recommended',
+				'headingLevel' => 9, // Clamped to 6.
+			)
+		);
+
+		$this->assertSame( 'comment_count', $GLOBALS['hunch_catalog_test']['get_posts_args'][0]['orderby'] );
+		$this->assertLessThan( strpos( $html, 'Few Comments' ), strpos( $html, 'Many Comments' ) );
+		$this->assertStringContainsString( 'role="list"', $html );
+		$this->assertMatchesRegularExpression( '/<section[^>]+aria-labelledby="(hunch-heading-\d+)"><h6 id="\1" class="hunch-list__heading">Recommended<\/h6>/', $html );
+	}
+
+	public function test_render_controls_block_renders_markup_and_enqueues_assets() {
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'optin' ) );
+		update_option( Hunch_Catalog::STATE, array( 'version' => 'v3' ) );
+
+		$html = Hunch_Front::render_controls_block();
+		$this->assertStringContainsString( 'data-hunch-controls', $html );
+		$this->assertStringContainsString( 'data-hunch-consent', $html );
+		$this->assertStringContainsString( 'data-hunch-pause', $html );
+		$this->assertStringContainsString( 'data-hunch-export', $html );
+		$this->assertStringContainsString( 'data-hunch-forget', $html );
+		$this->assertContains( 'hunch-controls', $GLOBALS['hunch_catalog_test']['scripts'] );
+		$this->assertContains( 'hunch', $GLOBALS['hunch_catalog_test']['styles'] );
+
+		// Off mode omits consent/pause/export but keeps forget.
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'off' ) );
+		$off = Hunch_Front::render_controls_block();
+		$this->assertStringNotContainsString( 'data-hunch-consent', $off );
+		$this->assertStringNotContainsString( 'data-hunch-pause', $off );
+		$this->assertStringContainsString( 'data-hunch-forget', $off );
+	}
+
+	public function test_page_element_emits_only_for_singular_indexed_posts_when_enabled() {
+		$post = $this->add_post( 20 );
+		$GLOBALS['hunch_catalog_test']['current_post'] = $post;
+		update_option( Hunch_Catalog::STATE, array( 'version' => 'v4' ) );
+
+		ob_start();
+		Hunch_Front::page_element();
+		$out = (string) ob_get_clean();
+		$this->assertStringContainsString( '<hunch-page manifest="', $out );
+		$this->assertStringContainsString( 'item="https://example.com/?p=20"', $out );
+
+		// Off mode emits nothing.
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'off' ) );
+		ob_start();
+		Hunch_Front::page_element();
+		$this->assertSame( '', (string) ob_get_clean() );
+
+		// Non-singular emits nothing.
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'optin' ) );
+		$GLOBALS['hunch_catalog_test']['is_singular'] = false;
+		ob_start();
+		Hunch_Front::page_element();
+		$this->assertSame( '', (string) ob_get_clean() );
+	}
+}

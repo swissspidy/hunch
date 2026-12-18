@@ -47,6 +47,9 @@ function rssItem(item: Node, index: number): CatalogItem {
   if (!url) throw new Error(`Feed item ${index + 1} (${id}) has no link`);
   const categories = ((item.category as unknown[] | undefined) ?? []).map(text).filter(Boolean);
   const body = text(item['content:encoded']) || text(item.description);
+  const enclosureImage = /^image\//i.test(attr(item.enclosure, 'type'))
+    ? attr(item.enclosure, 'url')
+    : '';
   return compact({
     id,
     url,
@@ -55,7 +58,7 @@ function rssItem(item: Node, index: number): CatalogItem {
     section: categories[0],
     tags: categories.length ? categories : undefined,
     date: isoDate(text(item.pubDate) || text(item['dc:date'])),
-    image: attr(item.enclosure, 'url') || attr(item['media:content'], 'url') || undefined,
+    image: enclosureImage || attr(item['media:content'], 'url') || undefined,
   });
 }
 

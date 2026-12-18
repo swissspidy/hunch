@@ -190,15 +190,17 @@ origin:
 | `follow` (explicit)                     | 5                          | no                                |
 | `hide` (explicit)                       | −5                         | no; the item is never shown again |
 
-Implicit signals decay with a 21-day half-life: `w × 0.5^(age / 21 d)`. The store keeps at most
-2,000 signals and none older than 180 days. Older ones are pruned on write. `pause()` stops
+Implicit signals decay with a 21-day half-life: `w × 0.5^(age / 21 d)`. Explicit signals do not
+decay, and only an item's latest explicit signal counts toward its score (so repeated `follow`s do
+not stack, and a `hide` after a `follow` replaces it rather than cancelling to 0). The store keeps
+at most 2,000 signals and none older than 180 days. Older ones are pruned on write. `pause()` stops
 recording. `forget()` deletes the database. `export()` returns the signals as JSON.
 
 **The profile is never stored.** It is derived on every page from the signals and the current
 manifest's vectors:
 
 ```
-s_i  = Σ decayed weights of the signals of item i
+s_i  = Σ decayed implicit weights of item i + weight of its latest explicit signal
 P+   = normalize( Σ_{s_i > 0} s_i · v_i )        P- = normalize( Σ_{s_i < 0} |s_i| · v_i )
 m    = Σ_{s_i > 0} s_i                            conf = m / (m + 3)
 sim(c) = cos(c, P+) − 0.5 · max(0, cos(c, P-))

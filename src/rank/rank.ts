@@ -115,10 +115,11 @@ export function* ranking(
   columns: RankColumns,
   options: RankOptions,
 ): Generator<void, Ranked[], void> {
-  const { n, confidence, weights, diversity } = options;
+  const { n, confidence, weights } = options;
+  const diversity = Math.min(1, Math.max(0, options.diversity || 0));
   const { similarity: sims, prior: priors, recency: recencies } = columns;
   const count = sims.length;
-  if (n <= 0 || count === 0) return [];
+  if (!(n > 0) || count === 0) return [];
   let min = Infinity;
   let max = -Infinity;
   for (let k = 0; k < count; k++) {
@@ -134,11 +135,8 @@ export function* ranking(
   const wPrior = weights.prior * (1 - confidence);
   const wRec = weights.recency;
   const base = new Float64Array(count);
-  // rescale(), inlined: this loop and the next run once per candidate.
-  const flat = !(spread > 1e-9);
   for (let k = 0; k < count; k++) {
-    const rel = flat ? 0 : Math.min(1, Math.max(0, (sims[k]! - min) / spread));
-    base[k] = wSim * rel + wPrior * priors[k]! + wRec * recencies[k]!;
+    base[k] = wSim * rescale(sims[k]!) + wPrior * priors[k]! + wRec * recencies[k]!;
   }
   // Scoring and choosing the pool are a pass each over the candidates: pause in between.
   yield;
@@ -149,21 +147,12 @@ export function* ranking(
   // The best `size` by that order without sorting every candidate: candidates that can still
   // make it are collected, and the collection is sorted and cut back to `size` whenever it
   // reaches twice that. O(count log size), and a single sort when every candidate is kept.
-  const size = Math.min(count, Math.max(n, options.poolSize));
+  const size = Math.min(count, Math.max(n, options.poolSize || 0));
   const kept = new Int32Array(Math.min(count, 2 * size));
   let m = 0;
   let worst = -1;
   for (let k = 0; k < count; k++) {
-    if (worst >= 0) {
-      // order(k, worst) >= 0, inlined: k can't make it.
-      const bk = base[k]!;
-      const bw = base[worst]!;
-      if (
-        bk < bw ||
-        (bk === bw && (priors[k]! < priors[worst]! || (priors[k] === priors[worst] && k > worst)))
-      )
-        continue;
-    }
+    if (worst >= 0 && order(k, worst) >= 0) continue;
     kept[m++] = k;
     if (m === kept.length && m < count) {
       kept.sort(order);
@@ -175,14 +164,15 @@ export function* ranking(
   yield;
   const pool: Ranked[] = Array.from(top, (k) => {
     const similarity = sims[k]!;
+    const score = base[k]!;
     return {
       index: k,
-      base: base[k]!,
+      base: score,
       similarity,
       relevance: rescale(similarity),
       prior: priors[k]!,
       recency: recencies[k]!,
-      score: base[k]!,
+      score,
       redundancy: 0,
     };
   });
@@ -204,6 +194,7 @@ export function* ranking(
         bestScore = score;
       }
     }
+    if (best === -1) break;
     const chosen = pool[best]!;
     taken[best] = 1;
     picked.push({ ...chosen, score: bestScore, redundancy: redundancy[best]! });
@@ -229,5 +220,5 @@ export function recencyAt(time: number, now: number, halfLifeDays: number): numb
   const ageDays = Math.max(0, now - time) / 86_400_000;
   // Before dividing: a half-life of 0 would make 0 / 0.
   if (ageDays === 0) return 1;
-  return Math.pow(0.5, ageDays / halfLifeDays);
+  return halfLifeDays > 0 ? 0.5 ** (ageDays / halfLifeDays) : 0;
 }

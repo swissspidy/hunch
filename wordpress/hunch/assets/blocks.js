@@ -7,8 +7,14 @@
   const { registerBlockType } = wp.blocks;
   const { createElement: el, Fragment } = wp.element;
   const { InspectorControls, useBlockProps } = wp.blockEditor;
-  const { PanelBody, RangeControl, TextControl, ToggleControl } = wp.components;
+  const { PanelBody, RangeControl, SelectControl, TextControl, ToggleControl } = wp.components;
+  const { __ } = wp.i18n;
   const ServerSideRender = wp.serverSideRender;
+
+  const headingLevels = [2, 3, 4, 5, 6].map((level) => ({
+    label: `H${level}`,
+    value: String(level),
+  }));
 
   function edit(name, withCount) {
     return function Edit({ attributes, setAttributes, context }) {
@@ -17,15 +23,21 @@
         null,
         el(
           PanelBody,
-          { title: 'Settings' },
+          { title: __('Settings', 'hunch') },
           el(TextControl, {
-            label: 'Heading',
+            label: __('Heading', 'hunch'),
             value: attributes.heading || '',
             onChange: (heading) => setAttributes({ heading }),
           }),
+          el(SelectControl, {
+            label: __('Heading level', 'hunch'),
+            value: String(attributes.headingLevel || 2),
+            options: headingLevels,
+            onChange: (level) => setAttributes({ headingLevel: Number(level) || 2 }),
+          }),
           withCount &&
             el(RangeControl, {
-              label: 'Number of posts',
+              label: __('Number of posts', 'hunch'),
               value: attributes.count || undefined,
               onChange: (count) => setAttributes({ count: count || 0 }),
               min: 1,
@@ -33,14 +45,17 @@
               allowReset: true,
             }),
           el(ToggleControl, {
-            label: 'Show featured image',
+            label: __('Show featured image', 'hunch'),
             checked: Boolean(attributes.showImage),
             onChange: (showImage) => setAttributes({ showImage }),
           }),
           name === 'hunch/digest' &&
             el(TextControl, {
-              label: 'Site context',
-              help: 'Optional description of the site for the browser’s summarizer. Defaults to the site title.',
+              label: __('Site context', 'hunch'),
+              help: __(
+                'Optional description of the site for the browser’s summarizer. Defaults to the site title.',
+                'hunch',
+              ),
               value: attributes.context || '',
               onChange: (value) => setAttributes({ context: value }),
             }),
@@ -63,8 +78,8 @@
                 'p',
                 null,
                 name === 'hunch/related'
-                  ? 'Related posts appear here on published posts.'
-                  : 'Shown once the index is built (Settings → Hunch).',
+                  ? __('Related posts appear here on published posts.', 'hunch')
+                  : __('Shown once the index is built (Settings → Hunch).', 'hunch'),
               ),
           }),
         ),
@@ -75,26 +90,29 @@
   const blocks = [
     [
       'hunch/related',
-      'Related posts (Hunch)',
-      'Posts similar to this one, ranked in the reader’s browser.',
+      __('Related posts (Hunch)', 'hunch'),
+      __('Posts similar to this one, ranked in the reader’s browser.', 'hunch'),
       true,
     ],
     [
       'hunch/for-you',
-      'For you (Hunch)',
-      'Recent posts, re-ranked for the reader with their consent, in their browser.',
+      __('For you (Hunch)', 'hunch'),
+      __('Recent posts, re-ranked for the reader with their consent, in their browser.', 'hunch'),
       true,
     ],
     [
       'hunch/digest',
-      'Since your last visit (Hunch)',
-      'Posts published since the reader’s last visit, ranked for them with an optional summary.',
+      __('Since your last visit (Hunch)', 'hunch'),
+      __(
+        'Posts published since the reader’s last visit, ranked for them with an optional summary.',
+        'hunch',
+      ),
       true,
     ],
     [
       'hunch/privacy-controls',
-      'Personalization controls (Hunch)',
-      'Lets readers turn personalization on, pause it, export or forget it.',
+      __('Personalization controls (Hunch)', 'hunch'),
+      __('Lets readers turn personalization on, pause it, export or forget it.', 'hunch'),
       false,
     ],
   ];
@@ -107,6 +125,7 @@
           default: name === 'hunch/for-you' || name === 'hunch/digest' ? 4 : 0,
         },
         heading: { type: 'string', default: '' },
+        headingLevel: { type: 'number', default: 2 },
         showImage: { type: 'boolean', default: false },
       };
       if (name === 'hunch/digest') {

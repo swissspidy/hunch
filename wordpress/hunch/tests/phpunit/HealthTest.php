@@ -130,9 +130,8 @@ final class HealthTest extends TestCase {
 	public function test_init_registers_site_health_filters() {
 		Hunch_Health::init();
 
-		$hooks = array_column( $GLOBALS['hunch_catalog_test']['filters'], 0 );
-		$this->assertContains( 'site_status_tests', $hooks );
-		$this->assertContains( 'debug_information', $hooks );
+		$this->assertArrayHasKey( 'site_status_tests', $GLOBALS['hunch_catalog_test']['filters'] );
+		$this->assertArrayHasKey( 'debug_information', $GLOBALS['hunch_catalog_test']['filters'] );
 	}
 
 	public function test_register_tests_adds_hunch_index_direct_test() {

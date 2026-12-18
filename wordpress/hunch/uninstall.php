@@ -29,7 +29,7 @@ function hunch_uninstall_site() {
 	}
 	delete_transient( 'hunch_status_counts' );
 	wp_clear_scheduled_hook( 'hunch_regenerate' );
-	foreach ( array( '_hunch_vector', '_hunch_hash', '_hunch_model', '_hunch_stale' ) as $key ) {
+	foreach ( array( '_hunch_vector', '_hunch_hash', '_hunch_model', '_hunch_stale', '_hunch_provisional' ) as $key ) {
 		delete_post_meta_by_key( $key );
 	}
 
@@ -48,7 +48,12 @@ function hunch_uninstall_site() {
 		}
 	}
 	foreach ( $catalogs as $catalog ) {
-		$files = array( $catalog . '/manifest.json', $catalog . '/manifest.json.tmp' );
+		$files = array( $catalog . '/manifest.json' );
+		foreach ( hunch_uninstall_entries( $catalog ) as $name ) {
+			if ( '.tmp' === substr( $name, -4 ) ) {
+				$files[] = $catalog . '/' . $name;
+			}
+		}
 		foreach ( hunch_uninstall_entries( $catalog . '/shards' ) as $name ) {
 			if ( '.hunch' === substr( $name, -6 ) || '.tmp' === substr( $name, -4 ) ) {
 				$files[] = $catalog . '/shards/' . $name;
@@ -63,7 +68,7 @@ function hunch_uninstall_site() {
 		if ( $catalog !== $dir ) {
 			@rmdir( $catalog ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- best effort.
 		}
-	}
+	}//end foreach
 	if ( is_file( $dir . '/.htaccess' ) ) {
 		wp_delete_file( $dir . '/.htaccess' );
 	}

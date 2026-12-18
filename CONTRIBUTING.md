@@ -20,7 +20,7 @@ node bin/hunch.js --help      # the CLI, from the sources
 
 | Command                | What it checks                                                                                                                                        |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run typecheck`    | TypeScript 7 over `src`, `test` and `scripts`                                                                                                         |
+| `npm run typecheck`    | TypeScript 7 over `src`, `test`, `scripts` and `eval`                                                                                                 |
 | `npm run lint`         | oxlint (type-aware) and knip (unused files, exports, dependencies)                                                                                    |
 | `npm run format:check` | oxfmt (`npm run format` fixes it)                                                                                                                     |
 | `npm test`             | Unit tests in `test/unit`                                                                                                                             |
@@ -83,7 +83,7 @@ Then go to Settings → Hunch → **Build index**. The browser downloads Embeddi
 (about 300 MB; a private window can't cache it). WP-Cron doesn't run by itself in Playground,
 so after you publish or update a post in the editor, the files under
 `wp-content/uploads/hunch/` are rewritten once you open `/wp-cron.php`, at least 30 seconds
-after the editor said the post is in the index (the rewrite is scheduled that far ahead), or
+after the editor said the vector was saved (the rewrite is scheduled that far ahead), or
 right away with **Build index**.
 
 ## The demo's embeddings

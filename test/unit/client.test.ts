@@ -146,7 +146,7 @@ test('without SubtleCrypto (plain HTTP), fetch checks the hash as Subresource In
     });
     await assert.rejects(bad.related('cold-brew', { sectionHint: 'Food' }), /Failed to fetch/);
     // A hash browsers couldn't parse would mean no check at all: refused before fetching.
-    for (const sha256 of ['', 'xyz', '0'.repeat(63), 'A'.repeat(64)]) {
+    for (const sha256 of ['', 'xyz', '0'.repeat(63), 'g'.repeat(64)]) {
       const odd = { ...manifest, shards: manifest.shards.map((s: object) => ({ ...s, sha256 })) };
       const ink = await Hunch.load({
         manifest: MANIFEST,
@@ -157,12 +157,47 @@ test('without SubtleCrypto (plain HTTP), fetch checks the hash as Subresource In
       });
       await assert.rejects(ink.related('cold-brew', { sectionHint: 'Food' }), /no valid SHA-256/);
     }
+    // Uppercase hex SHA-256 is normalized and accepted for SRI.
+    const upper = {
+      ...manifest,
+      shards: manifest.shards.map((s: { sha256: string }) => ({
+        ...s,
+        sha256: s.sha256.toUpperCase(),
+      })),
+    };
+    const upperInk = await Hunch.load({
+      manifest: MANIFEST,
+      fetch: sriFetch((u) =>
+        u.pathname.endsWith('manifest.json') ? Promise.resolve(Response.json(upper)) : inner(u),
+      ),
+      now,
+    });
+    assert.ok((await upperInk.related('cold-brew', { sectionHint: 'Food' })).length > 0);
   } finally {
     Object.defineProperty(globalThis, 'crypto', real);
   }
 });
 
-test('manifests of another format are refused', async () => {
+test('uppercase hex SHA-256 hashes are accepted with SubtleCrypto', async () => {
+  const manifest = JSON.parse(await readFile(join(dir, 'hunch/manifest.json'), 'utf8'));
+  const upper = {
+    ...manifest,
+    shards: manifest.shards.map((s: { sha256: string }) => ({
+      ...s,
+      sha256: s.sha256.toUpperCase(),
+    })),
+  };
+  const inner = dirFetch(dir);
+  const ink = await Hunch.load({
+    manifest: MANIFEST,
+    fetch: (u, init) =>
+      String(u).endsWith('manifest.json') ? Promise.resolve(Response.json(upper)) : inner(u, init),
+    now,
+  });
+  assert.ok((await ink.related('cold-brew', { sectionHint: 'Food' })).length > 0);
+});
+
+test('manifests of another format or invalid dims/sha256 are refused', async () => {
   const bad = (body: unknown) => () => Promise.resolve(new Response(JSON.stringify(body)));
   await assert.rejects(
     Hunch.load({ manifest: MANIFEST, fetch: bad({ format: 'x' }) }),
@@ -193,6 +228,19 @@ test('manifests of another format are refused', async () => {
     }),
     /missing space, dims, model or shard URLs/,
   );
+  for (const dims of [0, -16, 1.5, null]) {
+    await assert.rejects(
+      Hunch.load({ manifest: MANIFEST, fetch: bad({ ...base, dims, model: {}, shards: [] }) }),
+      /missing space, dims, model or shard URLs/,
+    );
+  }
+  await assert.rejects(
+    Hunch.load({
+      manifest: MANIFEST,
+      fetch: bad({ ...base, model: {}, shards: [{ url: 'a.bin', section: null }] }),
+    }),
+    /missing space, dims, model or shard URLs/,
+  );
   await assert.rejects(
     Hunch.load({
       manifest: MANIFEST,
@@ -200,4 +248,41 @@ test('manifests of another format are refused', async () => {
     }),
     /returned 404/,
   );
+});
+
+test('related() with sections: "same" works for unsectioned items without loading sectioned shards', async () => {
+  const unsecDir = await tempDir();
+  await build({
+    items: [
+      { id: 'u1', url: '/u1', title: 'Sourdough bread recipe', text: 'flour yeast starter' },
+      { id: 'u2', url: '/u2', title: 'Rye bread baking', text: 'flour yeast sourdough' },
+      { id: 'u3', url: '/u3', title: 'Brioche loaf', text: 'butter flour bread' },
+      {
+        id: 's1',
+        url: '/s1',
+        title: 'Sourdough bread in Food',
+        text: 'flour yeast starter',
+        section: 'Food',
+      },
+    ],
+    outDir: join(unsecDir, 'hunch'),
+    provider: hashProvider(),
+    cacheDir: false,
+  });
+  const log: string[] = [];
+  const ink = await Hunch.load({ manifest: MANIFEST, fetch: dirFetch(unsecDir, log), now });
+  const related = await ink.related('u1', { sections: 'same' });
+  assert.deepEqual(related.map((r) => r.id).sort(), ['u2', 'u3']);
+  assert.ok(related.every((r) => r.section === undefined));
+});
+
+test('repeated lookups for missing IDs do not re-fetch shards once all shards are loaded', async () => {
+  const log: string[] = [];
+  const ink = await Hunch.load({ manifest: MANIFEST, fetch: dirFetch(dir, log), now });
+  assert.equal(await ink.item('missing-1'), undefined);
+  const fetchesAfterFirst = log.length;
+  assert.equal(await ink.item('missing-1'), undefined);
+  assert.equal(await ink.item('missing-2'), undefined);
+  assert.deepEqual(await ink.related('missing-3'), []);
+  assert.equal(log.length, fetchesAfterFirst);
 });

@@ -1,10 +1,12 @@
 /**
- * Block editor: once a published post is saved, embed it in this browser and store its vector.
- * If the editor leaves first, "Build index" under Settings → Hunch catches up.
+ * Block editor: once a published or scheduled post is saved, embed it in this browser and store
+ * its vector. If the editor leaves first, "Build index" under Settings → Hunch catches up once the
+ * post is published.
  */
 (function () {
   'use strict';
   const { select, dispatch, subscribe } = wp.data;
+  const { __ } = wp.i18n;
   const NOTICE = 'hunch-embed';
   let wasSaving = false;
   let running;
@@ -18,19 +20,38 @@
     });
   }
 
-  async function embedCurrent(id) {
+  async function embedCurrent(id, postStatus) {
+    const scheduled = postStatus === 'future';
     try {
       const slow = setTimeout(
-        () => notice('info', 'Hunch: embedding this post in your browser…'),
+        () => notice('info', __('Hunch: embedding this post in your browser…', 'hunch')),
         1500,
       );
       const result = await window.hunchEmbed.embedPost(id).finally(() => clearTimeout(slow));
-      if (result.stored) notice('success', 'Hunch: this post is in the index.');
+      if (result.stored) {
+        notice(
+          'success',
+          scheduled
+            ? __(
+                'Hunch: vector saved. This post will be added to the index when published.',
+                'hunch',
+              )
+            : __('Hunch: vector saved. The index will update shortly.', 'hunch'),
+        );
+      }
     } catch (error) {
       console.error(error);
       notice(
         'warning',
-        'Hunch could not embed this post here. "Build index" under Settings → Hunch will retry.',
+        scheduled
+          ? __(
+              'Hunch could not embed this scheduled post here. Save it again to retry, or run "Build index" under Settings → Hunch after it is published.',
+              'hunch',
+            )
+          : __(
+              'Hunch could not embed this post here. "Build index" under Settings → Hunch will retry.',
+              'hunch',
+            ),
       );
     }
   }
@@ -39,16 +60,16 @@
    * One embed at a time. A save that finishes during a run is queued and embedded after it
    * (embedPost() skips the post if its vector is already current).
    */
-  function run(id) {
+  function run(id, postStatus) {
     if (running) {
-      queued = id;
+      queued = { id, postStatus };
       return;
     }
-    running = embedCurrent(id).finally(() => {
+    running = embedCurrent(id, postStatus).finally(() => {
       running = undefined;
       const next = queued;
       queued = undefined;
-      if (next !== undefined) run(next);
+      if (next !== undefined) run(next.id, next.postStatus);
     });
   }
 
@@ -58,7 +79,8 @@
     const saving = editor.isSavingPost() && !editor.isAutosavingPost();
     if (wasSaving && !saving && editor.didPostSaveRequestSucceed()) {
       const id = editor.getCurrentPostId();
-      if (editor.getEditedPostAttribute('status') === 'publish') run(id);
+      const status = editor.getEditedPostAttribute('status');
+      if (status === 'publish' || status === 'future') run(id, status);
     }
     wasSaving = saving;
   });

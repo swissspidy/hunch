@@ -15,6 +15,7 @@
   const config = window.hunchEmbedConfig;
   const scriptBase = (document.currentScript && document.currentScript.src) || window.location.href;
   let mainLoaded;
+  let mainQueue = Promise.resolve();
   let workerPromise;
   let workerUnavailable = false;
   let nextId = 1;
@@ -93,12 +94,21 @@
     });
   }
 
+  function enqueueMain(task) {
+    const next = mainQueue.then(task, task);
+    mainQueue = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+
   function loadMain() {
     mainLoaded ??= (async () => {
       const { transformersUrl, model: cfg } = resolvedConfig();
       const mod = await import(transformersUrl);
       const { id, revision, dtype, file } = cfg;
-      const [tokenizer, model] = await Promise.all([
+      const [tokResult, modResult] = await Promise.allSettled([
         mod.AutoTokenizer.from_pretrained(id, { revision }),
         mod.AutoModel.from_pretrained(id, {
           revision,
@@ -106,7 +116,16 @@
           ...(file && { model_file_name: file }),
         }),
       ]);
-      return { tokenizer, model };
+      if (tokResult.status === 'rejected' || modResult.status === 'rejected') {
+        if (modResult.status === 'fulfilled') {
+          await Promise.resolve(modResult.value?.dispose?.()).catch(() => {});
+        }
+        if (tokResult.status === 'fulfilled') {
+          await Promise.resolve(tokResult.value?.dispose?.()).catch(() => {});
+        }
+        throw tokResult.status === 'rejected' ? tokResult.reason : modResult.reason;
+      }
+      return { tokenizer: tokResult.value, model: modResult.value };
     })();
     // A failed load (offline, say) is tried again next time.
     mainLoaded.catch(() => {
@@ -131,16 +150,18 @@
       const { vector } = await callWorker(worker, { type: 'embed', input });
       return vector instanceof Float32Array ? vector : new Float32Array(vector);
     }
-    const { tokenizer, model } = await loadMain();
-    const result = await model(
-      tokenizer([input], { padding: true, truncation: true, max_length: 2048 }),
-    );
-    const tensor = result.sentence_embedding;
-    const dims = config.model.nativeDims;
-    if (!tensor || tensor.dims[1] !== dims) {
-      throw new Error(`Hunch: ${config.model.id} did not return ${dims} dims`);
-    }
-    return Float32Array.from(tensor.data.subarray(0, dims));
+    return enqueueMain(async () => {
+      const { tokenizer, model } = await loadMain();
+      const result = await model(
+        tokenizer([input], { padding: true, truncation: true, max_length: 2048 }),
+      );
+      const tensor = result.sentence_embedding;
+      const dims = config.model.nativeDims;
+      if (!tensor || tensor.dims[1] !== dims) {
+        throw new Error(`Hunch: ${config.model.id} did not return ${dims} dims`);
+      }
+      return Float32Array.from(tensor.data.subarray(0, dims));
+    });
   }
 
   /** Little-endian float32, base64: what the REST route expects. */
@@ -165,10 +186,12 @@
     });
   }
 
-  /** Embeds a published post unless its stored vector is current. */
+  /** Embeds a published or scheduled post unless its stored vector is current. */
   async function embedPost(id) {
     const post = await wp.apiFetch({ path: `/hunch/v1/posts/${id}/input` });
-    if (!post.indexed || post.current) return { stored: false, skipped: true };
+    if ((!post.indexed && !post.embeddable) || post.current) {
+      return { stored: false, skipped: true };
+    }
     await store(post);
     return { stored: true, skipped: false };
   }

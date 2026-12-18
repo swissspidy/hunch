@@ -40,6 +40,16 @@ updates:
       - dependency-name: typescript
         update-types: [version-update:semver-major]
 
+  - package-ecosystem: composer
+    directory: /wordpress/hunch
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      wordpress-php:
+        patterns: ['*']
+
   - package-ecosystem: github-actions
     directories: ['/', '/.github/actions/*']
     schedule:
