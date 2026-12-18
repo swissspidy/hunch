@@ -22,9 +22,14 @@ The plugin lives in [`wordpress/hunch/`](../../wordpress/hunch/readme.txt) (requ
 7.2+ and PHP 7.4+): plain PHP, TypeScript and TSX scripts in `wordpress/hunch/src/` importing
 from `@wordpress/*` (amended after 0.1.0; compiled into `wordpress/hunch/assets/*.js` by the
 repository's existing esbuild, which externalizes `@wordpress/*` and `react/jsx-runtime` to
-WordPress's globals, with no `node_modules` in the plugin), and the client's script-tag bundle
-(`hunch.global.js`). `npm run wordpress:build` builds those assets before zipping the plugin,
-leaving `src/` and `tsconfig.json` out of the archive.
+WordPress's globals, with no `node_modules` in the plugin), block metadata in
+`wordpress/hunch/blocks/<slug>/block.json` (`apiVersion: 3`), and the client's script-tag bundle
+(`hunch.global.js`). `npm run wordpress:build` compiles the scripts, generates
+`wordpress/hunch/blocks/blocks-manifest.php` for `wp_register_block_metadata_collection()` (so
+`register_block_type_from_metadata()` reads one opcode-cacheable PHP array instead of decoding
+each `block.json` per request, while keeping each `block.json` in the zip for i18n schema
+translation and `wp i18n make-pot`), and zips the plugin, leaving `src/` and `tsconfig.json` out
+of the archive.
 
 ### 1. Embedding happens in the editor's browser
 

@@ -74,6 +74,17 @@ test('the Playground demo: 32 posts, nightly zip, update.json, and blueprint for
   ]) {
     assert.ok(zipEntries.includes(`hunch/assets/${asset}`), `missing hunch/assets/${asset}`);
   }
+  for (const blockFile of [
+    'blocks-manifest.php',
+    'for-you/block.json',
+    'privacy-controls/block.json',
+    'related/block.json',
+  ]) {
+    assert.ok(
+      zipEntries.includes(`hunch/blocks/${blockFile}`),
+      `missing hunch/blocks/${blockFile}`,
+    );
+  }
   assert.ok(!zipEntries.some((name) => name.startsWith('hunch/src/')));
   assert.ok(!zipEntries.includes('hunch/tsconfig.json'));
   // Stamping the zip leaves the source file in the working tree untouched.

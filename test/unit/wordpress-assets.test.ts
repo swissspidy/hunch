@@ -1,13 +1,13 @@
-// WordPress plugin TS/TSX bundle (ADR 0007): valid outputs, externalized @wordpress/* and
-// react/jsx-runtime imports, preserved i18n calls and `translators:` comments for
-// `wp i18n make-pot`, and blocks.js rendering.
+// WordPress plugin TS/TSX bundle and block metadata manifest (ADR 0007): valid outputs,
+// externalized @wordpress/* and react/jsx-runtime imports, preserved i18n calls and
+// `translators:` comments for `wp i18n make-pot`, and blocks.js rendering.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
-import { bundleWordPress } from '../../scripts/bundle.ts';
+import { buildBlocksManifest, bundleWordPress } from '../../scripts/bundle.ts';
 import { tempDir } from '../helpers.ts';
 
 const IIFE_SCRIPTS = ['blocks.js', 'controls.js', 'editor.js', 'embed.js', 'index.js'] as const;
@@ -20,10 +20,6 @@ interface VNode {
 }
 
 interface RegisteredBlock {
-  apiVersion: number;
-  title: string;
-  description: string;
-  attributes: Record<string, { type: string; default?: unknown }>;
   edit: (props: {
     attributes: Record<string, unknown>;
     setAttributes: (next: Record<string, unknown>) => void;
@@ -90,11 +86,11 @@ test('bundleWordPress emits valid scripts, externalizes @wordpress/*, and preser
     assert.doesNotMatch(code, /\\u20(?:19|1c|1d|26)|\\u2192/i, `${file} keeps UTF-8 literals`);
   }
   assert.ok(outputs.get('blocks.js')!.includes('Settings → Hunch'));
-  assert.ok(outputs.get('blocks.js')!.includes('reader’s browser'));
+  assert.ok(outputs.get('editor.js')!.includes('embedding this post in your browser…'));
   assert.ok(outputs.get('index.js')!.includes('Embedding “%s”…'));
 });
 
-test('compiled blocks.js uses ReactJSXRuntime and registers all blocks', async () => {
+test('compiled blocks.js uses ReactJSXRuntime and registers blocks by block.json name', async () => {
   const out = await tempDir();
   await bundleWordPress(out);
   const code = await readFile(join(out, 'blocks.js'), 'utf8');
@@ -142,9 +138,8 @@ test('compiled blocks.js uses ReactJSXRuntime and registers all blocks', async (
   );
 
   const related = registered.get('hunch/related')!;
-  assert.equal(related.apiVersion, 3);
-  assert.equal(related.attributes.count?.default, 0);
-  assert.equal(related.attributes.headingLevel?.default, 2);
+  // Metadata comes from block.json on the server so translations are not overwritten.
+  assert.deepEqual(Object.keys(related).sort(), ['edit', 'save']);
   assert.equal(related.save(), null);
 
   const updates: Array<Record<string, unknown>> = [];
@@ -182,11 +177,48 @@ test('compiled blocks.js uses ReactJSXRuntime and registers all blocks', async (
   assert.equal(empty.type, 'p');
   assert.equal(empty.children[0], 'Related posts appear here on published posts.');
 
-  const forYou = registered.get('hunch/for-you')!;
-  assert.equal(forYou.attributes.count?.default, 4);
-
   const privacy = registered.get('hunch/privacy-controls')!;
-  assert.deepEqual(plain(privacy.attributes), {});
   const privacyTree = privacy.edit({ attributes: {}, setAttributes: () => {}, context: {} });
   assert.equal(privacyTree.children[0], false);
+});
+
+test('buildBlocksManifest generates deterministic PHP and validates block directory names', async () => {
+  const out = await tempDir();
+  const manifestPath = join(out, 'blocks-manifest.php');
+  await buildBlocksManifest('wordpress/hunch/blocks', manifestPath);
+  const php = await readFile(manifestPath, 'utf8');
+
+  assert.ok(
+    php.startsWith('<?php\n// This file is generated. Do not modify it manually.\nreturn array(\n'),
+  );
+  assert.ok(php.includes("'$schema' => 'https://schemas.wp.org/trunk/block.json'"));
+  assert.ok(php.includes("'apiVersion' => 3,"));
+  assert.ok(php.includes('reader’s browser'));
+  assert.ok(
+    php.indexOf("\t'for-you' =>") < php.indexOf("\t'privacy-controls' =>") &&
+      php.indexOf("\t'privacy-controls' =>") < php.indexOf("\t'related' =>"),
+    'entries are sorted deterministically by directory name',
+  );
+
+  // Escapes single quotes and backslashes, and rejects mismatched directory names.
+  const fixture = await tempDir();
+  await mkdir(join(fixture, 'sample'));
+  await writeFile(
+    join(fixture, 'sample', 'block.json'),
+    JSON.stringify({
+      name: 'hunch/sample',
+      title: "It's a \\ test $var",
+      attributes: {},
+      keywords: [],
+    }),
+  );
+  const sampleOut = join(fixture, 'blocks-manifest.php');
+  await buildBlocksManifest(fixture, sampleOut);
+  const samplePhp = await readFile(sampleOut, 'utf8');
+  assert.ok(samplePhp.includes("'title' => 'It\\'s a \\\\ test $var',"));
+  assert.ok(samplePhp.includes("'attributes' => array(),"));
+  assert.ok(samplePhp.includes("'keywords' => array(),"));
+
+  await writeFile(join(fixture, 'sample', 'block.json'), JSON.stringify({ name: 'hunch/other' }));
+  await assert.rejects(buildBlocksManifest(fixture, sampleOut), /ending with "\/sample"/);
 });

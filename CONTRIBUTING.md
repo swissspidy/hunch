@@ -67,9 +67,10 @@ vendor/bin/phpcs                # WordPress coding standards
 
 `npm test` also runs the PHP encoder against the Node build, byte for byte, when `php` is
 installed. The plugin's browser scripts live in `wordpress/hunch/src/` (TypeScript and TSX,
-type-checked with `wordpress/hunch/tsconfig.json`). `npm run wordpress:build` compiles them into
-`wordpress/hunch/assets/*.js`, bundles the client (`hunch.global.js`) and writes
-`wordpress/hunch.zip`.
+type-checked with `wordpress/hunch/tsconfig.json`), and block metadata lives in
+`wordpress/hunch/blocks/<slug>/block.json`. `npm run wordpress:build` compiles the scripts into
+`wordpress/hunch/assets/*.js`, generates `wordpress/hunch/blocks/blocks-manifest.php`, bundles the
+client (`hunch.global.js`) and writes `wordpress/hunch.zip`.
 
 To try the plugin in WordPress without Docker, start a local site with
 [WordPress Playground](https://wordpress.github.io/wordpress-playground/) through `wp-env`, from

@@ -1,5 +1,7 @@
 /** esbuild bundles: the script-tag client, the size-budget core, and the WordPress plugin scripts. */
 
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { build, type BuildOptions, type Plugin } from 'esbuild';
 
 const common: BuildOptions = {
@@ -12,6 +14,7 @@ const common: BuildOptions = {
 };
 
 const WORDPRESS_SRC = 'wordpress/hunch/src';
+const WORDPRESS_BLOCKS = 'wordpress/hunch/blocks';
 
 /**
  * Direct ESM shims for globals whose bindings should stay bare in the emitted bundle (no
@@ -107,4 +110,63 @@ export async function bundleWordPress(outdir = 'wordpress/hunch/assets'): Promis
       format: 'esm',
     }),
   ]);
+}
+
+function toPhpString(value: string): string {
+  return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+}
+
+function toPhpValue(value: unknown, depth = 0): string {
+  if (value === null) return 'null';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error(`Non-finite number in block.json: ${value}`);
+    return String(value);
+  }
+  if (typeof value === 'string') return toPhpString(value);
+  const indent = '\t'.repeat(depth);
+  const inner = '\t'.repeat(depth + 1);
+  if (Array.isArray(value)) {
+    if (value.length === 0) return 'array()';
+    const items = value.map((item) => `${inner}${toPhpValue(item, depth + 1)},`).join('\n');
+    return `array(\n${items}\n${indent})`;
+  }
+  if (typeof value === 'object') {
+    const entries = Object.entries(value);
+    if (entries.length === 0) return 'array()';
+    const items = entries
+      .map(([key, item]) => `${inner}${toPhpString(key)} => ${toPhpValue(item, depth + 1)},`)
+      .join('\n');
+    return `array(\n${items}\n${indent})`;
+  }
+  throw new Error(`Unsupported value in block.json: ${typeof value}`);
+}
+
+/**
+ * Generates `blocks-manifest.php` from `<blocksDir>/<slug>/block.json` for
+ * `wp_register_block_metadata_collection()`, matching `wp-scripts build-blocks-manifest`.
+ */
+export async function buildBlocksManifest(
+  blocksDir = WORDPRESS_BLOCKS,
+  outfile = join(blocksDir, 'blocks-manifest.php'),
+): Promise<void> {
+  const dirs = (await readdir(blocksDir, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  const manifest: Record<string, unknown> = {};
+  for (const dir of dirs) {
+    const file = join(blocksDir, dir, 'block.json');
+    const metadata = JSON.parse(await readFile(file, 'utf8')) as { name?: unknown };
+    if (typeof metadata.name !== 'string' || !metadata.name.endsWith(`/${dir}`)) {
+      throw new Error(`${file}: expected block name ending with "/${dir}"`);
+    }
+    manifest[dir] = metadata;
+  }
+  if (Object.keys(manifest).length === 0) {
+    throw new Error(`No block.json files found in ${blocksDir}`);
+  }
+  const php = `<?php\n// This file is generated. Do not modify it manually.\nreturn ${toPhpValue(manifest)};\n`;
+  await mkdir(dirname(outfile), { recursive: true });
+  await writeFile(outfile, php, 'utf8');
 }

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "hunch/privacy-controls",
+  "title": "Personalization controls (Hunch)",
+  "category": "widgets",
+  "icon": "list-view",
+  "description": "Lets readers turn personalization on, pause it, export or forget it.",
+  "supports": {
+    "html": false
+  },
+  "textdomain": "hunch",
+  "editorScript": "hunch-blocks",
+  "style": "hunch"
+}

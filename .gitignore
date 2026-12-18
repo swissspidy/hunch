@@ -8,6 +8,7 @@ eval/.cache/
 eval/.data/
 wordpress/hunch/vendor/
 wordpress/hunch/assets/*.js
+wordpress/hunch/blocks/blocks-manifest.php
 wordpress/hunch.zip
 wordpress/hunch/.phpunit.result.cache
 test/fixtures/astro/.astro/

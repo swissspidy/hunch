@@ -15,6 +15,7 @@ import { transformersProvider } from '../../src/node/providers/transformers.ts';
 import { documentInput, type EmbeddingProvider } from '../../src/node/providers/types.ts';
 import { htmlToText } from '../../src/node/text.ts';
 import type { CatalogItem } from '../../src/node/types.ts';
+import { buildBlocksManifest } from '../../scripts/bundle.ts';
 import { tempDir } from '../helpers.ts';
 
 const DRIVER = new URL('../../wordpress/hunch/tests/write-catalog.php', import.meta.url);
@@ -335,3 +336,30 @@ foreach (json_decode(stream_get_contents(STDIN)) as $d) echo bin2hex(Hunch_Shard
     assert.equal(got[i], want.toString('hex'), date);
   });
 });
+
+test(
+  'PHP loads the generated blocks-manifest.php identically to block.json',
+  { skip },
+  async () => {
+    const out = await tempDir();
+    const manifestPath = join(out, 'blocks-manifest.php');
+    await buildBlocksManifest('wordpress/hunch/blocks', manifestPath);
+    const script = `
+    $manifest = require $argv[1];
+    $expected = array();
+    $dirs = glob('wordpress/hunch/blocks/*', GLOB_ONLYDIR);
+    sort($dirs);
+    foreach ($dirs as $dir) {
+      $expected[basename($dir)] = json_decode(file_get_contents($dir . '/block.json'), true);
+    }
+    if ($manifest !== $expected) {
+      fwrite(STDERR, "Manifest mismatch\\n" . var_export($manifest, true) . "\\n");
+      exit(1);
+    }
+    echo implode(',', array_keys($manifest));
+  `;
+    const run = spawnSync('php', ['-r', script, manifestPath], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, 'for-you,privacy-controls,related');
+  },
+);

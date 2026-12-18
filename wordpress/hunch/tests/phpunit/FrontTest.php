@@ -27,6 +27,15 @@ final class FrontTest extends TestCase {
 		if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
 			define( 'MINUTE_IN_SECONDS', 60 );
 		}
+		if ( ! defined( 'HUNCH_DIR' ) ) {
+			define( 'HUNCH_DIR', dirname( __DIR__, 2 ) );
+		}
+		if ( ! defined( 'HUNCH_FILE' ) ) {
+			define( 'HUNCH_FILE', HUNCH_DIR . '/hunch.php' );
+		}
+		if ( ! defined( 'HUNCH_VERSION' ) ) {
+			define( 'HUNCH_VERSION', '0.1.0' );
+		}
 
 		$tests_dir = dirname( __DIR__ );
 		require_once $tests_dir . '/class-wp-error-stub.php';
@@ -43,25 +52,32 @@ final class FrontTest extends TestCase {
 		require_once $includes . '/class-hunch-front.php';
 
 		$GLOBALS['hunch_catalog_test'] = array(
-			'options'         => array(),
-			'transients'      => array(),
-			'posts'           => array(),
-			'meta'            => array(),
-			'queries'         => array(),
-			'get_posts_args'  => array(),
-			'categories'      => array(),
-			'filters'         => array(),
-			'cron'            => array(),
-			'cron_clears'     => 0,
-			'runtime_flushes' => 0,
-			'actions'         => array(),
-			'caps'            => array(),
-			'screen'          => null,
-			'current_post'    => null,
-			'is_singular'     => true,
-			'styles'          => array(),
-			'scripts'         => array(),
-			'uploads_dir'     => $this->uploads_dir,
+			'options'             => array(),
+			'transients'          => array(),
+			'posts'               => array(),
+			'meta'                => array(),
+			'queries'             => array(),
+			'get_posts_args'      => array(),
+			'categories'          => array(),
+			'filters'             => array(),
+			'cron'                => array(),
+			'cron_clears'         => 0,
+			'runtime_flushes'     => 0,
+			'actions'             => array(),
+			'caps'                => array(),
+			'screen'              => null,
+			'current_post'        => null,
+			'is_singular'         => true,
+			'styles'              => array(),
+			'scripts'             => array(),
+			'registered_scripts'  => array(),
+			'registered_styles'   => array(),
+			'inline_scripts'      => array(),
+			'script_translations' => array(),
+			'block_collections'   => array(),
+			'registered_blocks'   => array(),
+			'block_events'        => array(),
+			'uploads_dir'         => $this->uploads_dir,
 		);
 		$GLOBALS['wpdb']               = new Hunch_Test_WPDB(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- isolated test stub.
 	}
@@ -284,5 +300,53 @@ final class FrontTest extends TestCase {
 		ob_start();
 		Hunch_Front::page_element();
 		$this->assertSame( '', (string) ob_get_clean() );
+	}
+
+	public function test_register_registers_assets_metadata_collection_and_blocks() {
+		Hunch_Front::register();
+
+		$scripts = $GLOBALS['hunch_catalog_test']['registered_scripts'];
+		$this->assertArrayHasKey( 'hunch', $scripts );
+		$this->assertArrayHasKey( 'hunch-controls', $scripts );
+		$this->assertArrayHasKey( 'hunch-blocks', $scripts );
+		$this->assertSame(
+			array( 'react-jsx-runtime', 'wp-block-editor', 'wp-blocks', 'wp-components', 'wp-i18n', 'wp-server-side-render' ),
+			$scripts['hunch-blocks']['deps']
+		);
+		$this->assertSame( 'hunch', $GLOBALS['hunch_catalog_test']['script_translations']['hunch-controls'] );
+		$this->assertSame( 'hunch', $GLOBALS['hunch_catalog_test']['script_translations']['hunch-blocks'] );
+		$this->assertArrayHasKey( 'hunch', $GLOBALS['hunch_catalog_test']['registered_styles'] );
+
+		$blocks_dir = HUNCH_DIR . '/blocks';
+		$this->assertSame(
+			array( array( $blocks_dir, $blocks_dir . '/blocks-manifest.php' ) ),
+			$GLOBALS['hunch_catalog_test']['block_collections']
+		);
+		$this->assertSame(
+			array( 'collection', 'block:related', 'block:for-you', 'block:privacy-controls' ),
+			$GLOBALS['hunch_catalog_test']['block_events']
+		);
+
+		$expected = array(
+			'related'          => 'render_related_block',
+			'for-you'          => 'render_for_you_block',
+			'privacy-controls' => 'render_controls_block',
+		);
+		$this->assertCount( count( $expected ), $GLOBALS['hunch_catalog_test']['registered_blocks'] );
+		foreach ( $GLOBALS['hunch_catalog_test']['registered_blocks'] as $entry ) {
+			$slug = basename( $entry['path'] );
+			$this->assertSame( $blocks_dir . '/' . $slug, $entry['path'] );
+			$this->assertSame( array( 'Hunch_Front', $expected[ $slug ] ), $entry['args']['render_callback'] );
+
+			$json_file = $entry['path'] . '/block.json';
+			$this->assertFileExists( $json_file );
+			$metadata = json_decode( (string) file_get_contents( $json_file ), true );
+			$this->assertIsArray( $metadata );
+			$this->assertSame( 3, $metadata['apiVersion'] );
+			$this->assertSame( 'hunch/' . $slug, $metadata['name'] );
+			$this->assertSame( 'hunch', $metadata['textdomain'] );
+			$this->assertSame( 'hunch-blocks', $metadata['editorScript'] );
+			$this->assertSame( 'hunch', $metadata['style'] );
+		}
 	}
 }

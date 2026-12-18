@@ -1,6 +1,7 @@
 /**
  * `npm run wordpress:build`: compiles the plugin's TypeScript/TSX scripts
- * (wordpress/hunch/src/ → wordpress/hunch/assets/*.js), bundles the script-tag client
+ * (wordpress/hunch/src/ → wordpress/hunch/assets/*.js), generates the block metadata manifest
+ * (wordpress/hunch/blocks/blocks-manifest.php), bundles the script-tag client
  * (wordpress/hunch/assets/hunch.global.js, the same bundle as dist/hunch.global.js) and
  * zips the plugin for upload: wordpress/hunch.zip, without its sources, tests and dev tools
  * (ADR 0007).
@@ -12,11 +13,11 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { crc32, deflateRawSync } from 'node:zlib';
-import { bundleGlobal, bundleWordPress } from './bundle.ts';
+import { buildBlocksManifest, bundleGlobal, bundleWordPress } from './bundle.ts';
 
 const PLUGIN = 'wordpress/hunch';
 /** What the plugin ships: the rest of the directory is for development. */
-const SHIPPED = ['hunch.php', 'uninstall.php', 'readme.txt', 'includes', 'assets'];
+const SHIPPED = ['hunch.php', 'uninstall.php', 'readme.txt', 'includes', 'assets', 'blocks'];
 
 const { values } = parseArgs({
   options: {
@@ -39,6 +40,7 @@ if (values['update-uri'] !== undefined) {
 await Promise.all([
   bundleGlobal(join(PLUGIN, 'assets', 'hunch.global.js')),
   bundleWordPress(join(PLUGIN, 'assets')),
+  buildBlocksManifest(join(PLUGIN, 'blocks')),
 ]);
 
 const files: string[] = [];
