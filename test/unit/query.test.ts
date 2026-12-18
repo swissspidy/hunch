@@ -240,3 +240,55 @@ test('QueryEmbedder rejects embed() after dispose() and clears its cache', async
   await assert.rejects(embedder.embed('cached query'), /disposed/);
   await assert.rejects(embedder.embed('new query'), /disposed/);
 });
+
+test('QueryEmbedder.dispose() shares a pending or rejected model release across callers', async () => {
+  const ink = await load();
+  const manifest = { ...ink.manifest, model: { ...ink.manifest.model, id: 'acme/embed' } };
+  const makeFake = (onDispose: () => Promise<void>): TransformersModule => ({
+    AutoTokenizer: { from_pretrained: () => Promise.resolve(() => ({})) },
+    AutoModel: {
+      from_pretrained: () =>
+        Promise.resolve(Object.assign(() => Promise.resolve({}), { dispose: onDispose })),
+    },
+  });
+
+  // Concurrent callers wait until the single release settles.
+  let release!: () => void;
+  let calls = 0;
+  const pending = await createQueryEmbedder(manifest, {
+    transformers: makeFake(() => {
+      calls++;
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    }),
+  });
+  let secondDone = false;
+  const first = pending.dispose();
+  const second = pending.dispose().then(() => {
+    secondDone = true;
+  });
+  await assert.rejects(pending.embed('while disposing'), /disposed/);
+  await Promise.resolve();
+  assert.equal(secondDone, false);
+  assert.equal(calls, 1);
+  release();
+  await Promise.all([first, second]);
+  assert.equal(secondDone, true);
+  assert.equal(calls, 1);
+
+  // A rejected release is surfaced to concurrent and later callers without calling dispose again.
+  let failCalls = 0;
+  const failing = await createQueryEmbedder(manifest, {
+    transformers: makeFake(() => {
+      failCalls++;
+      return Promise.reject(new Error('release failed'));
+    }),
+  });
+  const p1 = failing.dispose();
+  const p2 = failing.dispose();
+  await assert.rejects(p1, /release failed/);
+  await assert.rejects(p2, /release failed/);
+  await assert.rejects(failing.dispose(), /release failed/);
+  assert.equal(failCalls, 1);
+});

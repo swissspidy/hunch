@@ -202,7 +202,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const removed: string[] = [];
   for (const file of await readdir(shardDir)) {
     if (file.endsWith('.hunch') && !keep.has(file)) {
-      if (await unlinkIfPresent(join(shardDir, file))) removed.push(file);
+      if (await pruneShard(shardDir, file, manifestPath)) removed.push(file);
     }
   }
   return {
@@ -307,10 +307,28 @@ async function readManifest(path: string): Promise<Manifest | undefined> {
   }
 }
 
-async function unlinkIfPresent(path: string): Promise<boolean> {
+async function pruneShard(shardDir: string, file: string, manifestPath: string): Promise<boolean> {
+  const path = join(shardDir, file);
+  let attempt = 0;
   try {
-    await retryTransientFs(() => unlink(path), { maxAttempts: 4 });
-    return true;
+    return await retryTransientFs(
+      async () => {
+        if (++attempt > 1) {
+          // Before retrying after a transient lock error, verify another build did not make this
+          // shard live in the meantime.
+          const current = await readManifest(manifestPath);
+          if (
+            !Array.isArray(current?.shards) ||
+            current.shards.some((s) => s.url.replace(/^shards\//, '') === file)
+          ) {
+            return false;
+          }
+        }
+        await unlink(path);
+        return true;
+      },
+      { maxAttempts: 4 },
+    );
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;

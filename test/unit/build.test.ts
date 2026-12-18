@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { registerHooks } from 'node:module';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { decodeShard } from '../../src/format/shard.ts';
 import { build, computePriors } from '../../src/node/build.ts';
@@ -350,9 +351,43 @@ test('a truncated cache file is rejected cleanly and concurrent builds leave no 
 });
 
 test('transformersProvider.dispose() does not re-throw when loading failed', async () => {
-  const provider = transformersProvider();
-  await assert.rejects(provider.embed(['hello']));
-  await assert.doesNotReject(() => provider.dispose!());
+  // 1. Missing/failing module import (even when @huggingface/transformers is installed).
+  const importHook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === '@huggingface/transformers') {
+        throw new Error('injected import failure');
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const provider = transformersProvider();
+    await assert.rejects(provider.embed(['hello']), /needs @huggingface\/transformers/);
+    await assert.doesNotReject(() => provider.dispose!());
+  } finally {
+    importHook.deregister();
+  }
+
+  // 2. Module resolves, but loading the model rejects.
+  const stub = `data:text/javascript,${encodeURIComponent(
+    `export const AutoTokenizer = { from_pretrained: async () => () => ({}) };
+     export const AutoModel = { from_pretrained: async () => { throw new Error('injected model load failure'); } };`,
+  )}`;
+  const modelHook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === '@huggingface/transformers') {
+        return { url: stub, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const provider = transformersProvider();
+    await assert.rejects(provider.embed(['hello']), /injected model load failure/);
+    await assert.doesNotReject(() => provider.dispose!());
+  } finally {
+    modelHook.deregister();
+  }
 });
 
 test('concurrent builds pruning stale shards complete cleanly without ENOENT', async () => {
@@ -470,4 +505,28 @@ test('writeAtomic retries transient EPERM/EBUSY/EACCES rename errors and cleans 
     { code: 'EBUSY' },
   );
   assert.equal(exhaustedAttempts, 3);
+
+  // Temp files stay in the destination directory with a bounded basename, even for long targets.
+  const seenTmp: string[] = [];
+  await writeAtomic(join(dir, 'x'.repeat(120)), 'ok', async (src, dest) => {
+    seenTmp.push(String(src));
+    await rename(src, dest);
+  });
+  assert.equal(seenTmp.length, 1);
+  assert.equal(dirname(seenTmp[0]!), dir);
+  assert.ok(basename(seenTmp[0]!).length < 64, seenTmp[0]);
+
+  if (process.platform !== 'win32') {
+    const longOut = await tempDir();
+    const result = await build({
+      items: [{ id: 'long', url: '/long', title: 'Long', text: 'Long', section: 's'.repeat(230) }],
+      outDir: longOut,
+      cacheDir: false,
+      provider: countingProvider(8),
+      dims: 8,
+    });
+    assert.equal(result.manifest.shards.length, 1);
+    const shardFiles = await readdir(join(longOut, 'shards'));
+    assert.equal(shardFiles.filter((f) => f.endsWith('.tmp')).length, 0);
+  }
 });

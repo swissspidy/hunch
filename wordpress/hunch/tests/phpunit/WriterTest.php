@@ -183,6 +183,19 @@ final class WriterTest extends TestCase {
 		Hunch_Writer::buckets( array( 'item-11991', 'item-34378' ), 1 );
 	}
 
+	public function test_long_section_name_fits_within_filename_limit() {
+		$result = $this->write( $this->items( str_repeat( 's', 230 ) ) );
+		$this->assertCount( 3, $result['manifest']['shards'] );
+		$files = (array) scandir( $this->dir . '/shards' );
+		$tmps  = array_filter(
+			$files,
+			static function ( $file ) {
+				return is_string( $file ) && '.tmp' === substr( $file, -4 );
+			}
+		);
+		$this->assertSame( array(), $tmps );
+	}
+
 	public function test_an_empty_catalog_is_an_error() {
 		$this->expectException( LengthException::class );
 		$this->write( array() );

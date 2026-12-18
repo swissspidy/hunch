@@ -9,7 +9,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ModelInfo } from '../format/manifest.ts';
 
@@ -161,12 +161,12 @@ export async function writeAtomic(
   data: Uint8Array | string,
   renameFn: typeof rename = rename,
 ): Promise<void> {
-  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  const tmp = join(dirname(path), `hunch.${process.pid}.${randomBytes(8).toString('hex')}.tmp`);
   try {
     await writeFile(tmp, data);
     await retryTransientFs(() => renameFn(tmp, path));
   } catch (error) {
-    await rm(tmp, { force: true }).catch(() => {});
+    await retryTransientFs(() => rm(tmp, { force: true }), { maxAttempts: 4 }).catch(() => {});
     throw error;
   }
 }

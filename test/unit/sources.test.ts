@@ -214,11 +214,41 @@ test('parsePage preserves multiline meta content and avoids ReDoS on unclosed me
   assert.equal(parsed.title, 'Line 1\nLine 2');
   assert.deepEqual(parsed.tags, ['Tag\nOne']);
 
-  const adversarial = '<meta content="x" '.repeat(400);
-  const start = performance.now();
-  parsePage('https://e.com/redos', adversarial);
-  const elapsed = performance.now() - start;
-  assert.ok(elapsed < 50, `expected linear parsing (<50ms), took ${elapsed.toFixed(1)}ms`);
+  const angles = `<html><head>
+    <meta property="og:title" content="Cats > Dogs">
+    <meta property="article:section" content="I <3 PHP">
+    <meta property="article:tag" content="a > b">
+    <meta content='c < d > e' property='article:tag'>
+    <title>Fallback</title>
+  </head><body><article>Body</article></body></html>`;
+  const parsedAngles = parsePage('https://e.com/angles', angles);
+  assert.equal(parsedAngles.title, 'Cats > Dogs');
+  assert.equal(parsedAngles.section, 'I <3 PHP');
+  assert.deepEqual(parsedAngles.tags, ['a > b', 'c < d > e']);
+
+  const lessThanTitle = parsePage(
+    'https://e.com/lt',
+    '<meta property="og:title" content="I <3 PHP"><title>Fallback</title>',
+  );
+  assert.equal(lessThanTitle.title, 'I <3 PHP');
+
+  const unclosed = parsePage(
+    'https://e.com/unclosed',
+    '<meta content="x" <meta property="og:title" content="Recovered"><title>Fallback</title>',
+  );
+  assert.equal(unclosed.title, 'Recovered');
+
+  for (const adversarial of [
+    '<meta content="x" '.repeat(400),
+    `${'<meta content="x" '.repeat(5_000)}<body>ok</body>`,
+    `<meta content="${'a'.repeat(50_000)}`,
+    `${'<meta content="a'.repeat(5_000)}<body>ok</body>`,
+  ]) {
+    const start = performance.now();
+    parsePage('https://e.com/redos', adversarial);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 200, `expected linear parsing (<200ms), took ${elapsed.toFixed(1)}ms`);
+  }
 });
 
 test('RSS ignores non-image enclosures and falls back to media:content', () => {

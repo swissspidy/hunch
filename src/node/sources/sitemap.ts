@@ -88,8 +88,7 @@ function locOf(node: Node): string | undefined {
 export function parsePage(url: string, html: string, lastmod?: string): CatalogItem {
   const metaValues = new Map<string, string>();
   const tags: string[] = [];
-  for (const match of html.matchAll(/<meta\s([^<>]*)>/gi)) {
-    const attrs = match[1]!;
+  for (const attrs of metaTagAttrs(html)) {
     let prop: string | undefined;
     let name: string | undefined;
     let content: string | undefined;
@@ -132,4 +131,36 @@ export function parsePage(url: string, html: string, lastmod?: string): CatalogI
     date: date ? isoDate(date) : undefined,
     image: meta('og:image'),
   });
+}
+
+/**
+ * Extracts the raw attribute slice of every `<meta ...>` tag in a single linear pass, ignoring
+ * `<` and `>` inside quoted attribute values and stopping at an unquoted `<` for unclosed tags.
+ */
+function metaTagAttrs(html: string): string[] {
+  const out: string[] = [];
+  const open = /<meta(?=\s)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = open.exec(html)) !== null) {
+    const start = match.index + 5;
+    let quote = '';
+    let i = start;
+    for (; i < html.length; i++) {
+      const ch = html[i]!;
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        out.push(html.slice(start, i));
+        break;
+      } else if (ch === '<') {
+        // Unclosed <meta before the next tag: let the next iteration inspect it.
+        i--;
+        break;
+      }
+    }
+    open.lastIndex = i + 1;
+  }
+  return out;
 }
