@@ -13,23 +13,7 @@
   const roots = [...document.querySelectorAll('[data-hunch-controls]')];
   const updaters = [];
 
-  const i18n = Object.assign(
-    {
-      error: 'That did not work in this browser.',
-      offNoManifest: 'Personalization is off. Forget deletes anything stored earlier.',
-      off: 'Personalization is off: nothing new is recorded. Forget deletes anything stored earlier.',
-      pause: 'Pause',
-      resume: 'Resume',
-      rememberedSingular: '%d item remembered in this browser.',
-      rememberedPlural: '%d items remembered in this browser.',
-      rememberedPausedSingular: '%d item remembered in this browser (paused).',
-      rememberedPausedPlural: '%d items remembered in this browser (paused).',
-      choiceUnavailable: 'Your choice could not be saved, so personalization stays off.',
-      storageBlocked:
-        'This browser did not let the site save your choice, so personalization stays off.',
-    },
-    window.HunchControlsI18n || {},
-  );
+  const { __, _n, sprintf } = wp.i18n;
 
   /** Every controls block on the page shows the same state. */
   function syncAll() {
@@ -76,13 +60,28 @@
   }
 
   function formatRemembered(count, paused) {
-    let template;
     if (paused) {
-      template = count === 1 ? i18n.rememberedPausedSingular : i18n.rememberedPausedPlural;
-    } else {
-      template = count === 1 ? i18n.rememberedSingular : i18n.rememberedPlural;
+      return sprintf(
+        /* translators: %d: number of items remembered in the browser */
+        _n(
+          '%d item remembered in this browser (paused).',
+          '%d items remembered in this browser (paused).',
+          count,
+          'hunch',
+        ),
+        count,
+      );
     }
-    return template.replace('%d', String(count));
+    return sprintf(
+      /* translators: %d: number of items remembered in the browser */
+      _n(
+        '%d item remembered in this browser.',
+        '%d items remembered in this browser.',
+        count,
+        'hunch',
+      ),
+      count,
+    );
   }
 
   function setup(root) {
@@ -95,25 +94,35 @@
       el?.addEventListener(el.type === 'checkbox' ? 'change' : 'click', () => {
         listener().catch((error) => {
           console.error(error);
-          if (status) status.value = i18n.error;
+          if (status) status.value = __('That did not work in this browser.', 'hunch');
         });
       });
 
     async function update() {
       if (consent) consent.checked = storedConsent(root);
       if (!manifest) {
-        if (status) status.value = i18n.offNoManifest;
+        if (status) {
+          status.value = __(
+            'Personalization is off. Forget deletes anything stored earlier.',
+            'hunch',
+          );
+        }
         return;
       }
       const hunch = await shared();
       if (!(await hunch.consented())) {
-        if (status) status.value = i18n.off;
-        if (pause) pause.textContent = i18n.pause;
+        if (status) {
+          status.value = __(
+            'Personalization is off: nothing new is recorded. Forget deletes anything stored earlier.',
+            'hunch',
+          );
+        }
+        if (pause) pause.textContent = __('Pause', 'hunch');
         return;
       }
       const { signals } = await hunch.export();
       const paused = await hunch.paused();
-      if (pause) pause.textContent = paused ? i18n.resume : i18n.pause;
+      if (pause) pause.textContent = paused ? __('Resume', 'hunch') : __('Pause', 'hunch');
       if (status) status.value = formatRemembered(signals.length, paused);
     }
     updaters.push(update);
@@ -122,7 +131,12 @@
       if (root.dataset.consent === 'wp-consent-api' && !consentApi(root)) {
         // The API's script did not load: its choice can't be stored, and a local one is ignored.
         consent.checked = false;
-        if (status) status.value = i18n.choiceUnavailable;
+        if (status) {
+          status.value = __(
+            'Your choice could not be saved, so personalization stays off.',
+            'hunch',
+          );
+        }
         return;
       }
       if (consentApi(root)) {
@@ -135,7 +149,12 @@
           localStorage.setItem(CONSENT_KEY, 'yes');
         } catch {
           consent.checked = false;
-          if (status) status.value = i18n.storageBlocked;
+          if (status) {
+            status.value = __(
+              'This browser did not let the site save your choice, so personalization stays off.',
+              'hunch',
+            );
+          }
           return;
         }
       } else {

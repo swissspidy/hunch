@@ -264,6 +264,13 @@ if ( ! function_exists( 'apply_filters' ) ) {
 	}
 }
 
+if ( ! function_exists( 'has_filter' ) ) {
+	function has_filter( $hook, $callback = false ) {
+		unset( $callback );
+		return ! empty( $GLOBALS['hunch_catalog_test']['filters'][ $hook ] );
+	}
+}
+
 if ( ! function_exists( 'add_action' ) ) {
 	function add_action( $hook, $callback, $priority = 10, $accepted_args = 1 ) {
 		$GLOBALS['hunch_catalog_test']['actions'][] = array( $hook, $callback, $priority, $accepted_args );

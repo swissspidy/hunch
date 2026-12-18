@@ -42,36 +42,14 @@ final class Hunch_Front {
 		wp_register_script(
 			'hunch-controls',
 			plugins_url( 'assets/controls.js', HUNCH_FILE ),
-			array( 'hunch' ),
+			array( 'hunch', 'wp-i18n' ),
 			HUNCH_VERSION,
 			array(
 				'in_footer' => true,
 				'strategy'  => 'defer',
 			)
 		);
-		wp_add_inline_script(
-			'hunch-controls',
-			'window.HunchControlsI18n = ' . wp_json_encode(
-				array(
-					'error'                    => __( 'That did not work in this browser.', 'hunch' ),
-					'offNoManifest'            => __( 'Personalization is off. Forget deletes anything stored earlier.', 'hunch' ),
-					'off'                      => __( 'Personalization is off: nothing new is recorded. Forget deletes anything stored earlier.', 'hunch' ),
-					'pause'                    => __( 'Pause', 'hunch' ),
-					'resume'                   => __( 'Resume', 'hunch' ),
-					/* translators: %d: number of items remembered in the browser */
-					'rememberedSingular'       => __( '%d item remembered in this browser.', 'hunch' ),
-					/* translators: %d: number of items remembered in the browser */
-					'rememberedPlural'         => __( '%d items remembered in this browser.', 'hunch' ),
-					/* translators: %d: number of items remembered in the browser */
-					'rememberedPausedSingular' => __( '%d item remembered in this browser (paused).', 'hunch' ),
-					/* translators: %d: number of items remembered in the browser */
-					'rememberedPausedPlural'   => __( '%d items remembered in this browser (paused).', 'hunch' ),
-					'choiceUnavailable'        => __( 'Your choice could not be saved, so personalization stays off.', 'hunch' ),
-					'storageBlocked'           => __( 'This browser did not let the site save your choice, so personalization stays off.', 'hunch' ),
-				)
-			) . ';',
-			'before'
-		);
+		wp_set_script_translations( 'hunch-controls', 'hunch' );
 		wp_register_style( 'hunch', plugins_url( 'assets/hunch.css', HUNCH_FILE ), array(), HUNCH_VERSION );
 		wp_register_script( 'hunch-blocks', plugins_url( 'assets/blocks.js', HUNCH_FILE ), array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n', 'wp-server-side-render' ), HUNCH_VERSION, true );
 		wp_set_script_translations( 'hunch-blocks', 'hunch' );
@@ -281,7 +259,7 @@ final class Hunch_Front {
 		}
 		$manifest = wp_json_encode( (string) Hunch_Catalog::any_manifest_url() );
 		wp_print_inline_script_tag(
-			'document.addEventListener("wp_listen_for_consent_change", (e) => { const v = e.detail?.preferences; const refresh = () => document.querySelectorAll("hunch-for-you").forEach((l) => l.refresh?.()); if (v === "allow") refresh(); if (v !== "deny") return; const done = () => { document.dispatchEvent(new Event("hunch:forgotten")); refresh(); }; const del = () => { try { const req = indexedDB.deleteDatabase("hunch"); req.onsuccess = done; req.onerror = done; } catch { done(); } }; const m = ' . $manifest . '; if (m && window.Hunch?.shared) { window.Hunch.shared(m).then((h) => h.forget()).then(done, del); } else { del(); } });'
+			'(() => { let denied = false; document.addEventListener("wp_listen_for_consent_change", (e) => { const v = e.detail?.preferences; const refresh = () => document.querySelectorAll("hunch-for-you").forEach((l) => l.refresh?.()); if (v === "allow") { denied = false; refresh(); return; } if (v !== "deny") return; denied = true; let notified = false; const forgotten = () => { if (notified) return; notified = true; document.dispatchEvent(new Event("hunch:forgotten")); refresh(); }; refresh(); try { const req = indexedDB.deleteDatabase("hunch"); req.onsuccess = forgotten; } catch {} const m = ' . $manifest . '; if (m && window.Hunch?.shared) { window.Hunch.shared(m).then((h) => { if (denied) return h.forget().then(forgotten); }).catch(() => {}); } }); })();'
 		);
 	}
 

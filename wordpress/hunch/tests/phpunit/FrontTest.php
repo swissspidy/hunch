@@ -144,6 +144,12 @@ final class FrontTest extends TestCase {
 		$this->assertStringContainsString( 'indexedDB.deleteDatabase("hunch")', $output );
 		$this->assertStringContainsString( 'hunch:forgotten', $output );
 		$this->assertStringContainsString( 'document.querySelectorAll("hunch-for-you").forEach((l) => l.refresh?.())', $output );
+		$this->assertStringContainsString( 'req.onsuccess = forgotten', $output );
+		$this->assertStringNotContainsString( 'req.onerror', $output );
+		$this->assertLessThan(
+			strpos( $output, 'window.Hunch?.shared' ),
+			strpos( $output, 'indexedDB.deleteDatabase("hunch")' )
+		);
 	}
 
 	public function test_render_related_block_uses_primary_category_term_id_for_html_entity_names() {

@@ -154,7 +154,7 @@ final class UninstallTest extends TestCase {
 		$this->assertSame( array( 'hunch_status_counts' ), $GLOBALS['hunch_uninstall_test']['deleted_trans'][1] );
 		$this->assertSame( array( 'hunch_regenerate' ), $GLOBALS['hunch_uninstall_test']['cleared_hooks'][1] );
 		$this->assertSame(
-			array( '_hunch_vector', '_hunch_hash', '_hunch_model', '_hunch_stale' ),
+			array( '_hunch_vector', '_hunch_hash', '_hunch_model', '_hunch_stale', '_hunch_provisional' ),
 			$GLOBALS['hunch_uninstall_test']['deleted_meta'][1]
 		);
 		$this->assertDirectoryDoesNotExist( $uploads . '/hunch' );

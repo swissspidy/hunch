@@ -29,7 +29,7 @@ function hunch_uninstall_site() {
 	}
 	delete_transient( 'hunch_status_counts' );
 	wp_clear_scheduled_hook( 'hunch_regenerate' );
-	foreach ( array( '_hunch_vector', '_hunch_hash', '_hunch_model', '_hunch_stale' ) as $key ) {
+	foreach ( array( '_hunch_vector', '_hunch_hash', '_hunch_model', '_hunch_stale', '_hunch_provisional' ) as $key ) {
 		delete_post_meta_by_key( $key );
 	}
 
