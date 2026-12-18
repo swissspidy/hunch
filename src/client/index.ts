@@ -223,17 +223,17 @@ const sharedInstances = new Map<string, Promise<Hunch>>();
  * per manifest with {@link Hunch.shared}.
  */
 export class Hunch {
-  private readonly catalog: Catalog;
-  private readonly options: HunchOptions;
-  private readonly store: SignalStore;
-  private readonly now: () => number;
+  readonly #catalog: Catalog;
+  readonly #options: HunchOptions;
+  readonly #store: SignalStore;
+  readonly #now: () => number;
   /** Counts forget() calls, so a visit that started before one does not write after it. */
-  private forgotten = 0;
+  #forgotten = 0;
   private constructor(catalog: Catalog, options: HunchOptions) {
-    this.catalog = catalog;
-    this.options = options;
-    this.now = options.now ?? Date.now;
-    this.store =
+    this.#catalog = catalog;
+    this.#options = options;
+    this.#now = options.now ?? Date.now;
+    this.#store =
       options.store ??
       (typeof indexedDB === 'undefined'
         ? new MemoryStore()
@@ -284,7 +284,7 @@ export class Hunch {
 
   /** The catalog's manifest. */
   get manifest(): Manifest {
-    return this.catalog.manifest;
+    return this.#catalog.manifest;
   }
 
   /**
@@ -293,13 +293,13 @@ export class Hunch {
    * `'wasm-unsafe-eval'`), or the catalog isn't int8.
    */
   get kernel(): 'wasm' | 'js' {
-    return this.catalog.kernel;
+    return this.#catalog.kernel;
   }
 
   /** Looks up an item's published metadata. */
   async item(id: string, sectionHint?: string): Promise<ShardItem | undefined> {
-    const row = await this.catalog.find(id, sectionHint);
-    return row === undefined ? undefined : this.catalog.item(row);
+    const row = await this.#catalog.find(id, sectionHint);
+    return row === undefined ? undefined : this.#catalog.item(row);
   }
 
   // Related items ----------------------------------------------------------------------------
@@ -309,17 +309,17 @@ export class Hunch {
    * boost and MMR diversity. Uses no visitor data. Returns `[]` for an unknown item.
    */
   async related(itemId: string, options: RelatedOptions = {}): Promise<Recommendation[]> {
-    const target = await this.catalog.find(itemId, options.sectionHint);
+    const target = await this.#catalog.find(itemId, options.sectionHint);
     if (target === undefined) return [];
-    const section = this.catalog.item(target).section;
+    const section = this.#catalog.item(target).section;
     const sections: readonly (string | null)[] | undefined =
       options.sections === 'same' ? [section ?? null] : options.sections;
-    await this.catalog.loadSections(sections);
+    await this.#catalog.loadSections(sections);
     const pause = slicer();
-    const rows = this.candidates(sections, this.skipped([...(options.exclude ?? []), itemId]));
+    const rows = this.#candidates(sections, this.#skipped([...(options.exclude ?? []), itemId]));
     const sims = new Float64Array(rows.length);
-    await this.catalog.cosines(this.catalog.vector(target), rows, sims, pause);
-    return this.rankRows(rows, sims, 1, options, pause);
+    await this.#catalog.cosines(this.#catalog.vector(target), rows, sims, pause);
+    return this.#rankRows(rows, sims, 1, options, pause);
   }
 
   // Personalization --------------------------------------------------------------------------
@@ -327,7 +327,7 @@ export class Hunch {
   /** Whether the site's consent hook currently allows personalization. */
   async consented(): Promise<boolean> {
     try {
-      return await evaluate(this.options.consent);
+      return await evaluate(this.#options.consent);
     } catch {
       return false;
     }
@@ -345,7 +345,7 @@ export class Hunch {
     const weight = kind === 'dwell' ? dwellWeight(options.seconds ?? 0) : SIGNAL_WEIGHTS[kind];
     // An unknown kind or a NaN duration would poison the profile's sums.
     if (!Number.isFinite(weight) || weight === 0) return false;
-    return this.write({ itemId, kind, weight, at: this.now() });
+    return this.#write({ itemId, kind, weight, at: this.#now() });
   }
 
   /**
@@ -356,13 +356,13 @@ export class Hunch {
     if (typeof document === 'undefined') return () => {};
     void this.visit();
     void this.record('view', itemId);
-    let gen = this.forgotten;
+    let gen = this.#forgotten;
     let visibleSince: number | null = null;
     let seconds = 0;
     let recorded = 0;
     const sync = (reset?: boolean): void => {
-      if (reset || gen !== this.forgotten) {
-        gen = this.forgotten;
+      if (reset || gen !== this.#forgotten) {
+        gen = this.#forgotten;
         seconds = recorded = 0;
         visibleSince = null;
       }
@@ -370,19 +370,19 @@ export class Hunch {
     const flush = (): void => {
       sync();
       if (visibleSince !== null) {
-        seconds += Math.max(0, this.now() - visibleSince) / 1000;
+        seconds += Math.max(0, this.#now() - visibleSince) / 1000;
         visibleSince = null;
       }
       const weight = dwellWeight(seconds) - recorded;
       if (weight > 0.01) {
         recorded += weight;
-        void this.write({ itemId, kind: 'dwell', weight, at: this.now() });
+        void this.#write({ itemId, kind: 'dwell', weight, at: this.#now() });
       }
     };
     const onVisibility = (event?: Event): void => {
       sync((event as PageTransitionEvent | undefined)?.persisted);
       if (document.visibilityState === 'hidden') flush();
-      else visibleSince ??= this.now();
+      else visibleSince ??= this.#now();
     };
     onVisibility();
     const listen = (method: 'addEventListener' | 'removeEventListener'): void => {
@@ -403,12 +403,12 @@ export class Hunch {
    * Hidden items never appear, and items already seen only with `includeSeen`.
    */
   async recommend(options: RecommendOptions = {}): Promise<Recommendation[]> {
-    const personal = await this.personal();
-    await this.catalog.loadSections(options.sections);
+    const personal = await this.#personal();
+    await this.#catalog.loadSections(options.sections);
     const pause = slicer();
-    const skip = this.skipped(options.exclude, personal, !options.includeSeen);
-    const rows = this.candidates(options.sections, skip, options.after);
-    return this.rankPersonal(rows, personal, options, pause);
+    const skip = this.#skipped(options.exclude, personal, !options.includeSeen);
+    const rows = this.#candidates(options.sections, skip, options.after);
+    return this.#rankPersonal(rows, personal, options, pause);
   }
 
   /**
@@ -418,7 +418,7 @@ export class Hunch {
    * appear. With `personalize`, the visitor's profile is blended in.
    */
   async search(query: ArrayLike<number>, options: SearchOptions = {}): Promise<Recommendation[]> {
-    const { dims, model } = this.catalog.manifest;
+    const { dims, model } = this.#catalog.manifest;
     if (query.length !== dims && query.length !== model.nativeDims) {
       throw new RangeError(
         `Hunch: a query vector has ${dims} or ${model.nativeDims} dims (${model.id}), not ${query.length}`,
@@ -431,21 +431,21 @@ export class Hunch {
     const vector = normalize(components);
     const personalize = Math.min(1, Math.max(0, options.personalize || 0));
     // Signals (with consent) for hidden and seen items, and the profile when personalizing.
-    const personal = await this.personal(personalize > 0);
-    await this.catalog.loadSections(options.sections);
+    const personal = await this.#personal(personalize > 0);
+    await this.#catalog.loadSections(options.sections);
     const pause = slicer();
-    const skip = this.skipped(options.exclude, personal, options.excludeSeen === true);
-    const rows = this.candidates(options.sections, skip);
+    const skip = this.#skipped(options.exclude, personal, options.excludeSeen === true);
+    const rows = this.#candidates(options.sections, skip);
     const sims = new Float64Array(rows.length);
-    await this.catalog.cosines(vector, rows, sims, pause);
+    await this.#catalog.cosines(vector, rows, sims, pause);
     const weight = personal.profile.positive ? personalize : 0;
     if (weight > 0) {
-      const profile = await this.profileSimilarities(personal.profile, rows, pause);
+      const profile = await this.#profileSimilarities(personal.profile, rows, pause);
       for (let k = 0; k < rows.length; k++) {
         sims[k] = (1 - weight) * sims[k]! + weight * profile[k]!;
       }
     }
-    return this.rankRows(
+    return this.#rankRows(
       rows,
       sims,
       1,
@@ -461,17 +461,17 @@ export class Hunch {
    */
   async visit(): Promise<number | undefined> {
     if (!(await this.consented())) return undefined;
-    const generation = this.forgotten;
+    const generation = this.#forgotten;
     try {
-      const gap = (this.options.visitGapMinutes ?? 30) * 60_000;
-      const now = this.now();
+      const gap = (this.#options.visitGapMinutes ?? 30) * 60_000;
+      const now = this.#now();
       // One read-modify-write: a concurrent pause() is never overwritten, and the state read
       // is the current one, so a forget() before it cannot be undone. A forget() that started
       // after this call began leaves the state as it finds it.
-      const next = await this.store.updateState((state) =>
-        state.paused || generation !== this.forgotten ? state : nextVisit(state, now, gap),
+      const next = await this.#store.updateState((state) =>
+        state.paused || generation !== this.#forgotten ? state : nextVisit(state, now, gap),
       );
-      return generation === this.forgotten ? next.previousVisit : undefined;
+      return generation === this.#forgotten ? next.previousVisit : undefined;
     } catch {
       return undefined;
     }
@@ -503,8 +503,8 @@ export class Hunch {
       prior?: 'list' | 'catalog';
     } = {},
   ): Promise<string[]> {
-    const personal = await this.personal();
-    const found = await Promise.all(ids.map((id) => this.catalog.find(id)));
+    const personal = await this.#personal();
+    const found = await Promise.all(ids.map((id) => this.#catalog.find(id)));
     const known: number[] = [];
     const unknown: string[] = [];
     const hidden: string[] = [];
@@ -515,7 +515,7 @@ export class Hunch {
       else unknown.push(id);
     });
     // By default the site's list is the cold-start order: its positions are the prior.
-    const ranked = await this.rankPersonal(
+    const ranked = await this.#rankPersonal(
       Int32Array.from(known),
       personal,
       { ...options, n: known.length },
@@ -532,25 +532,25 @@ export class Hunch {
     itemId: string,
     options: { recencyHalfLifeDays?: number } = {},
   ): Promise<ItemExplanation | undefined> {
-    const row = await this.catalog.find(itemId);
+    const row = await this.#catalog.find(itemId);
     if (row === undefined) return undefined;
-    const item = this.catalog.item(row);
-    const { profile, aggregates, signals } = await this.personal();
+    const item = this.#catalog.item(row);
+    const { profile, aggregates, signals } = await this.#personal();
     const agg = aggregates.get(itemId);
     return {
       id: itemId,
       similarity: profile.positive
         ? profileSimilarity(
-            this.catalog.cosine(profile.positive, row),
-            profile.negative ? this.catalog.cosine(profile.negative, row) : 0,
+            this.#catalog.cosine(profile.positive, row),
+            profile.negative ? this.#catalog.cosine(profile.negative, row) : 0,
           )
         : 0,
       confidence: profile.confidence,
       prior: item.prior,
-      recency: recency(item.date, this.now(), options.recencyHalfLifeDays ?? 30),
+      recency: recency(item.date, this.#now(), options.recencyHalfLifeDays ?? 30),
       hidden: agg?.hidden ?? false,
       seen: agg?.seen ?? false,
-      because: this.because(profile, row),
+      because: this.#because(profile, row),
       signals,
       missing: profile.missing.length,
     };
@@ -560,19 +560,19 @@ export class Hunch {
 
   /** Stops recording signals (stored signals still rank). */
   pause(): Promise<void> {
-    return this.setPaused(true);
+    return this.#setPaused(true);
   }
 
   /** Records signals again after {@link Hunch.pause}. */
   resume(): Promise<void> {
-    return this.setPaused(false);
+    return this.#setPaused(false);
   }
 
   /** Whether recording is paused (false without consent). */
   async paused(): Promise<boolean> {
     if (!(await this.consented())) return false;
     try {
-      return (await this.store.getState()).paused;
+      return (await this.#store.getState()).paused;
     } catch {
       return false;
     }
@@ -584,59 +584,59 @@ export class Hunch {
    */
   async forget(itemId?: string): Promise<void> {
     if (itemId === undefined) {
-      this.forgotten++;
-      await this.store.destroy();
+      this.#forgotten++;
+      await this.#store.destroy();
       return;
     }
     // Deleting needs no consent, but must not create a database that does not exist yet.
-    if (!(await this.consented()) && !(await this.store.exists())) return;
-    const signals = await this.store.all();
-    await this.store.delete(signals.filter((s) => s.itemId === itemId).map((s) => s.seq!));
+    if (!(await this.consented()) && !(await this.#store.exists())) return;
+    const signals = await this.#store.all();
+    await this.#store.delete(signals.filter((s) => s.itemId === itemId).map((s) => s.seq!));
   }
 
   /** Everything stored about the visitor, as JSON-ready data. */
   async export(): Promise<SignalExport> {
-    const signals = (await this.consented()) ? await this.store.all().catch(() => []) : [];
+    const signals = (await this.consented()) ? await this.#store.all().catch(() => []) : [];
     return {
       format: 'hunch/signals',
       formatVersion: 1,
-      exportedAt: new Date(this.now()).toISOString(),
-      manifestVersion: this.catalog.manifest.version,
+      exportedAt: new Date(this.#now()).toISOString(),
+      manifestVersion: this.#catalog.manifest.version,
       signals: signals.map(({ itemId, kind, weight, at }) => ({ itemId, kind, weight, at })),
     };
   }
 
   // Internals --------------------------------------------------------------------------------
 
-  private async write(signal: Signal): Promise<boolean> {
-    const gen = this.forgotten;
-    const stale = (): boolean => gen !== this.forgotten;
+  async #write(signal: Signal): Promise<boolean> {
+    const gen = this.#forgotten;
+    const stale = (): boolean => gen !== this.#forgotten;
     if (!(await this.consented()) || stale()) return false;
     try {
-      if ((await this.store.getState()).paused || !(await this.consented()) || stale())
+      if ((await this.#store.getState()).paused || !(await this.consented()) || stale())
         return false;
-      await this.store.add(signal);
+      await this.#store.add(signal);
       if (stale()) return false;
       // On every write, so a long-lived page stays within the limits too (at most 2,000 reads).
       const drop = toPrune(
-        await this.store.all(),
-        this.now(),
-        this.options.maxSignals ?? 2000,
-        this.options.maxSignalAgeDays ?? 180,
+        await this.#store.all(),
+        this.#now(),
+        this.#options.maxSignals ?? 2000,
+        this.#options.maxSignalAgeDays ?? 180,
       );
       if (stale()) return false;
-      await this.store.delete(drop);
+      await this.#store.delete(drop);
       return !stale();
     } catch {
       return false;
     }
   }
 
-  private async setPaused(paused: boolean): Promise<void> {
-    const gen = this.forgotten;
-    if (!(await this.consented()) || gen !== this.forgotten) return;
-    await this.store.updateState((state) =>
-      gen !== this.forgotten ? state : { ...state, paused },
+  async #setPaused(paused: boolean): Promise<void> {
+    const gen = this.#forgotten;
+    if (!(await this.consented()) || gen !== this.#forgotten) return;
+    await this.#store.updateState((state) =>
+      gen !== this.#forgotten ? state : { ...state, paused },
     );
   }
 
@@ -644,27 +644,27 @@ export class Hunch {
    * Signals, aggregated, and the profile they make with the current catalog's vectors. Without
    * `withProfile`, only the aggregates: no shard is loaded for the profile.
    */
-  private async personal(withProfile = true): Promise<Personal> {
+  async #personal(withProfile = true): Promise<Personal> {
     const none: Personal = { aggregates: new Map(), profile: NO_PROFILE, signals: 0 };
     if (!(await this.consented())) return none;
     let signals: Signal[];
     try {
-      signals = await this.store.all();
+      signals = await this.#store.all();
     } catch {
       return none;
     }
     if (signals.length === 0) return none;
-    const aggregates = aggregate(signals, this.now(), this.options.signalHalfLifeDays ?? 21);
+    const aggregates = aggregate(signals, this.#now(), this.#options.signalHalfLifeDays ?? 21);
     if (!withProfile) return { aggregates, profile: NO_PROFILE, signals: signals.length };
     // The shards of every item with signals, so the profile sees all of them.
-    await Promise.all([...aggregates.keys()].map((id) => this.catalog.find(id)));
+    await Promise.all([...aggregates.keys()].map((id) => this.#catalog.find(id)));
     const profile = buildProfile(
       aggregates,
       (id) => {
-        const row = this.catalog.get(id);
-        return row === undefined ? undefined : this.catalog.vector(row);
+        const row = this.#catalog.get(id);
+        return row === undefined ? undefined : this.#catalog.vector(row);
       },
-      this.catalog.manifest.dims,
+      this.#catalog.manifest.dims,
     );
     return { aggregates, profile, signals: signals.length };
   }
@@ -673,10 +673,10 @@ export class Hunch {
    * Rows never to rank: the excluded ids, the visitor's hidden items and, with `seen`, the ones
    * they have seen. A byte per row, so selecting candidates reads no strings.
    */
-  private skipped(exclude: Iterable<string> = [], personal?: Personal, seen = false): Uint8Array {
-    const skip = new Uint8Array(this.catalog.prior.length);
+  #skipped(exclude: Iterable<string> = [], personal?: Personal, seen = false): Uint8Array {
+    const skip = new Uint8Array(this.#catalog.prior.length);
     const mark = (id: string): void => {
-      const row = this.catalog.get(id);
+      const row = this.#catalog.get(id);
       if (row !== undefined) skip[row] = 1;
     };
     for (const id of exclude) mark(id);
@@ -690,21 +690,21 @@ export class Hunch {
    * The loaded rows in `sections`, in manifest order, minus `skip` and, with `after`, minus
    * items published at or before it.
    */
-  private candidates(
+  #candidates(
     sections: readonly (string | null)[] | undefined,
     skip: Uint8Array,
     after?: number,
   ): Int32Array {
-    const all = this.catalog.loaded();
-    const { section, time } = this.catalog;
+    const all = this.#catalog.loaded();
+    const { section, time } = this.#catalog;
     let allowed: Uint8Array | undefined;
     if (sections) {
       // Index 0 is unsectioned (`section[row] === -1`); section `i` is at `i + 1`.
-      allowed = new Uint8Array(this.catalog.sectionCount + 1);
+      allowed = new Uint8Array(this.#catalog.sectionCount + 1);
       for (const name of sections) {
         if (name === null) allowed[0] = 1;
         else {
-          const index = this.catalog.sectionOf(name);
+          const index = this.#catalog.sectionOf(name);
           if (index >= 0) allowed[index + 1] = 1;
         }
       }
@@ -722,26 +722,26 @@ export class Hunch {
   }
 
   /** sim(c) to the visitor's profile for each of `rows` (0 without a profile). */
-  private async profileSimilarities(
+  async #profileSimilarities(
     profile: Profile,
     rows: Int32Array,
     pause: Pause,
   ): Promise<Float64Array> {
     const sims = new Float64Array(rows.length);
     if (!profile.positive) return sims;
-    await this.catalog.cosines(profile.positive, rows, sims, pause);
+    await this.#catalog.cosines(profile.positive, rows, sims, pause);
     if (profile.negative) {
       const negative = new Float64Array(rows.length);
-      await this.catalog.cosines(profile.negative, rows, negative, pause);
+      await this.#catalog.cosines(profile.negative, rows, negative, pause);
       for (let k = 0; k < rows.length; k++) sims[k] = profileSimilarity(sims[k]!, negative[k]!);
     }
     return sims;
   }
 
   /** The profile items with the largest score × similarity to `row`, top three. */
-  private because(profile: Profile, row: number): Because[] {
+  #because(profile: Profile, row: number): Because[] {
     const parts = profile.contributors.map((c) => {
-      const similarity = this.catalog.cosine(c.vector, row);
+      const similarity = this.#catalog.cosine(c.vector, row);
       return { c, similarity, part: c.score * Math.max(0, similarity) };
     });
     const total = parts.reduce((sum, p) => sum + p.part, 0);
@@ -751,12 +751,12 @@ export class Hunch {
       .sort((a, b) => b.part - a.part)
       .slice(0, 3)
       .map(({ c, similarity, part }) => {
-        const item = this.catalog.item(this.catalog.get(c.itemId)!);
+        const item = this.#catalog.item(this.#catalog.get(c.itemId)!);
         return { id: item.id, title: item.title, url: item.url, share: part / total, similarity };
       });
   }
 
-  private async rankPersonal(
+  async #rankPersonal(
     rows: Int32Array,
     personal: Personal,
     options: RankingOptions,
@@ -766,8 +766,8 @@ export class Hunch {
     const { profile } = personal;
     // Without a profile the site's order stands as it is: no recency, no reshuffling.
     const cold = profile.confidence === 0;
-    const sims = await this.profileSimilarities(profile, rows, pause);
-    const recs = await this.rankRows(
+    const sims = await this.#profileSimilarities(profile, rows, pause);
+    const recs = await this.#rankRows(
       rows,
       sims,
       profile.confidence,
@@ -776,7 +776,7 @@ export class Hunch {
       prior,
     );
     if (profile.positive) {
-      for (const rec of recs) rec.why.because = this.because(profile, this.catalog.get(rec.id)!);
+      for (const rec of recs) rec.why.because = this.#because(profile, this.#catalog.get(rec.id)!);
     }
     return recs;
   }
@@ -785,7 +785,7 @@ export class Hunch {
    * Ranks `rows` given each one's similarity to the query. The columns are gathered once; the
    * diversity picks pause between them (ADR 0008). Where it pauses does not change the result.
    */
-  private async rankRows(
+  async #rankRows(
     rows: Int32Array,
     similarity: Float64Array,
     confidence: number,
@@ -794,9 +794,9 @@ export class Hunch {
     prior?: ArrayLike<number>,
   ): Promise<Recommendation[]> {
     const n = options.n ?? 5;
-    const now = this.now();
+    const now = this.#now();
     const halfLife = options.recencyHalfLifeDays ?? 30;
-    const { catalog } = this;
+    const catalog = this.#catalog;
     // Gathered with plain loops: `Float64Array.from(rows, fn)` iterates, many times slower.
     const count = rows.length;
     let priors = prior;

@@ -153,61 +153,61 @@ export function toPrune(
 
 /** Signals in memory, gone with the page: for tests, and where there is no IndexedDB. */
 export class MemoryStore implements SignalStore {
-  private signals: Signal[] = [];
-  private seq = 0;
-  private state: SignalState = { paused: false };
+  #signals: Signal[] = [];
+  #seq = 0;
+  #state: SignalState = { paused: false };
 
   async add(signal: Signal): Promise<void> {
-    this.signals.push({ ...signal, seq: ++this.seq });
+    this.#signals.push({ ...signal, seq: ++this.#seq });
   }
   async all(): Promise<Signal[]> {
-    return this.signals.map((s) => ({ ...s }));
+    return this.#signals.map((s) => ({ ...s }));
   }
   async delete(seqs: readonly number[]): Promise<void> {
     const set = new Set(seqs);
-    this.signals = this.signals.filter((s) => !set.has(s.seq!));
+    this.#signals = this.#signals.filter((s) => !set.has(s.seq!));
   }
   async exists(): Promise<boolean> {
-    return this.signals.length > 0;
+    return this.#signals.length > 0;
   }
   async destroy(): Promise<void> {
-    this.signals = [];
-    this.state = { paused: false };
+    this.#signals = [];
+    this.#state = { paused: false };
   }
   async getState(): Promise<SignalState> {
-    return { ...this.state };
+    return { ...this.#state };
   }
   async setState(state: SignalState): Promise<void> {
-    this.state = { ...state };
+    this.#state = { ...state };
   }
   async updateState(update: (state: SignalState) => SignalState): Promise<SignalState> {
-    this.state = { ...update({ ...this.state }) };
-    return { ...this.state };
+    this.#state = { ...update({ ...this.#state }) };
+    return { ...this.#state };
   }
 }
 
 /** Signals in IndexedDB: database `name` (default `hunch`), version 1. Opened on first use. */
 export class IndexedDbStore implements SignalStore {
-  private readonly name: string;
-  private opening: Promise<IDBDatabase> | undefined;
+  readonly #name: string;
+  #opening: Promise<IDBDatabase> | undefined;
 
   /** A store in the IndexedDB database `name`. Nothing is opened until first use. */
   constructor(name = 'hunch') {
-    this.name = name;
+    this.#name = name;
   }
 
   async add(signal: Signal): Promise<void> {
     const { seq: _, ...record } = signal;
-    await this.tx('signals', 'readwrite', (store) => store.add(record));
+    await this.#tx('signals', 'readwrite', (store) => store.add(record));
   }
 
   all(): Promise<Signal[]> {
-    return this.tx('signals', 'readonly', (store) => store.getAll() as IDBRequest<Signal[]>);
+    return this.#tx('signals', 'readonly', (store) => store.getAll() as IDBRequest<Signal[]>);
   }
 
   async delete(seqs: readonly number[]): Promise<void> {
     if (seqs.length === 0) return;
-    await this.tx('signals', 'readwrite', (store) => {
+    await this.#tx('signals', 'readwrite', (store) => {
       let last: IDBRequest | undefined;
       for (const seq of seqs) last = store.delete(seq);
       return last!;
@@ -215,22 +215,22 @@ export class IndexedDbStore implements SignalStore {
   }
 
   async destroy(): Promise<void> {
-    const db = await this.opening?.catch(() => undefined);
+    const db = await this.#opening?.catch(() => undefined);
     db?.close();
-    this.opening = undefined;
-    await request(indexedDB.deleteDatabase(this.name));
+    this.#opening = undefined;
+    await request(indexedDB.deleteDatabase(this.#name));
   }
 
   async exists(): Promise<boolean> {
-    if (this.opening) return true;
+    if (this.#opening) return true;
     // Without indexedDB.databases() (older browsers), assume it does.
     if (typeof indexedDB.databases !== 'function') return true;
-    return (await indexedDB.databases()).some((db) => db.name === this.name);
+    return (await indexedDB.databases()).some((db) => db.name === this.#name);
   }
 
   async getState(): Promise<SignalState> {
     return compactState(
-      await this.tx(
+      await this.#tx(
         'meta',
         'readonly',
         (store) => store.get('state') as IDBRequest<(SignalState & { key: string }) | undefined>,
@@ -239,11 +239,11 @@ export class IndexedDbStore implements SignalStore {
   }
 
   async setState(state: SignalState): Promise<void> {
-    await this.tx('meta', 'readwrite', (store) => store.put({ key: 'state', ...state }));
+    await this.#tx('meta', 'readwrite', (store) => store.put({ key: 'state', ...state }));
   }
 
   async updateState(update: (state: SignalState) => SignalState): Promise<SignalState> {
-    const db = await this.db();
+    const db = await this.#db();
     const tx = db.transaction('meta', 'readwrite');
     const store = tx.objectStore('meta');
     let next: SignalState | undefined;
@@ -257,9 +257,9 @@ export class IndexedDbStore implements SignalStore {
     return next!;
   }
 
-  private db(): Promise<IDBDatabase> {
-    this.opening ??= new Promise((resolve, reject) => {
-      const open = indexedDB.open(this.name, 1);
+  #db(): Promise<IDBDatabase> {
+    this.#opening ??= new Promise((resolve, reject) => {
+      const open = indexedDB.open(this.#name, 1);
       open.onupgradeneeded = () => {
         const db = open.result;
         const signals = db.createObjectStore('signals', { keyPath: 'seq', autoIncrement: true });
@@ -271,25 +271,25 @@ export class IndexedDbStore implements SignalStore {
         // Another tab's forget() deletes the database: let it.
         open.result.onversionchange = () => {
           open.result.close();
-          this.opening = undefined;
+          this.#opening = undefined;
         };
         resolve(open.result);
       };
       open.onerror = () => {
         // A later call may try again (a blocked upgrade, a transient quota error).
-        this.opening = undefined;
+        this.#opening = undefined;
         reject(idbError(open.error));
       };
     });
-    return this.opening;
+    return this.#opening;
   }
 
-  private async tx<T>(
+  async #tx<T>(
     storeName: 'signals' | 'meta',
     mode: IDBTransactionMode,
     run: (store: IDBObjectStore) => IDBRequest<T>,
   ): Promise<T> {
-    const db = await this.db();
+    const db = await this.#db();
     const tx = db.transaction(storeName, mode);
     return (await Promise.all([request(run(tx.objectStore(storeName))), txDone(tx)]))[0];
   }

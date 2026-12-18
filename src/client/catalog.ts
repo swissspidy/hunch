@@ -37,15 +37,15 @@ const GAP = 16;
 export class Catalog {
   readonly manifest: Manifest;
   readonly url: URL;
-  private readonly fetch: Fetch;
-  private readonly store: VectorStore;
+  readonly #fetch: Fetch;
+  readonly #store: VectorStore;
   /**
    * Each loaded shard's first row and metadata decoder, in load order (so `first` ascends). Not
    * the shard itself: its vectors are a view that keeps the whole response alive.
    */
-  private readonly sources: { first: number; item: DecodedShard['item'] }[] = [];
+  readonly #sources: { first: number; item: DecodedShard['item'] }[] = [];
   /** Published metadata decoded so far, by row. */
-  private readonly items: ShardItem[] = [];
+  readonly #items: ShardItem[] = [];
   /** 1 / L2 norm of each stored row: `dot(q, row) · invNorm` is the cosine for a unit `q`. */
   invNorm = new Float32Array(0);
   prior = new Float64Array(0);
@@ -53,25 +53,22 @@ export class Catalog {
   time = new Float64Array(0);
   /** Index into `manifest.sections` (-1: no section, or one the manifest doesn't list). */
   section = new Int32Array(0);
-  private readonly ids = new Map<string, number>();
-  private readonly sectionIndex: Map<string, number>;
-  private readonly loading = new Map<ShardRef, Promise<void>>();
+  readonly #ids = new Map<string, number>();
+  readonly #sectionIndex: Map<string, number>;
+  readonly #loading = new Map<ShardRef, Promise<void>>();
   /** Each loaded shard's rows (an id in two shards counts in the first loaded). */
-  private readonly byShard = new Map<ShardRef, Int32Array>();
-  private all: Int32Array | undefined;
-  private scratch: Float64Array | undefined;
+  readonly #byShard = new Map<ShardRef, Int32Array>();
+  #all: Int32Array | undefined;
+  #scratch: Float64Array | undefined;
   /** 2^((time - t0) / half-life) per row, by half-life: see `recencies`. */
-  private readonly recency = new Map<
-    number,
-    { t0: number; count: number; factors: Float64Array }
-  >();
+  readonly #recency = new Map<number, { t0: number; count: number; factors: Float64Array }>();
 
   private constructor(manifest: Manifest, url: URL, fetchFn: Fetch, kernel: 'wasm' | 'js') {
     this.manifest = manifest;
     this.url = url;
-    this.fetch = fetchFn;
-    this.store = createVectorStore(manifest.dims, manifest.quantization, kernel);
-    this.sectionIndex = new Map(
+    this.#fetch = fetchFn;
+    this.#store = createVectorStore(manifest.dims, manifest.quantization, kernel);
+    this.#sectionIndex = new Map(
       (Array.isArray(manifest.sections) ? manifest.sections : []).map((s, i) => [s, i]),
     );
   }
@@ -91,7 +88,7 @@ export class Catalog {
 
   /** Which similarity kernel runs: `'wasm'` (SIMD) or `'js'`. */
   get kernel(): 'wasm' | 'js' {
-    return this.store.kind;
+    return this.#store.kind;
   }
 
   /**
@@ -99,29 +96,29 @@ export class Catalog {
    * same way every time.
    */
   loaded(): Int32Array {
-    if (!this.all) {
-      const parts = this.manifest.shards.flatMap((ref) => this.byShard.get(ref) ?? []);
+    if (!this.#all) {
+      const parts = this.manifest.shards.flatMap((ref) => this.#byShard.get(ref) ?? []);
       const all = new Int32Array(parts.reduce((n, p) => n + p.length, 0));
       let at = 0;
       for (const part of parts) {
         all.set(part, at);
         at += part.length;
       }
-      this.all = all;
+      this.#all = all;
     }
-    return this.all;
+    return this.#all;
   }
 
   /** The row of a loaded item. */
   get(id: string): number | undefined {
-    return this.ids.get(id);
+    return this.#ids.get(id);
   }
 
   /** A row's published metadata, decoded on first use (ADR 0011). */
   item(row: number): ShardItem {
-    let item = this.items[row];
+    let item = this.#items[row];
     if (!item) {
-      const { sources } = this;
+      const sources = this.#sources;
       // The last source whose first row is at most `row`.
       let lo = 0;
       let hi = sources.length - 1;
@@ -131,25 +128,25 @@ export class Catalog {
         else hi = mid - 1;
       }
       const source = sources[lo]!;
-      item = this.items[row] = source.item(row - source.first);
+      item = this.#items[row] = source.item(row - source.first);
     }
     return item;
   }
 
   /** The row index of a section name (-1 when the manifest doesn't list it). */
   sectionOf(name: string): number {
-    return this.sectionIndex.get(name) ?? -1;
+    return this.#sectionIndex.get(name) ?? -1;
   }
 
   /** Sections known so far: the manifest's, and any its shards add. */
   get sectionCount(): number {
-    return this.sectionIndex.size;
+    return this.#sectionIndex.size;
   }
 
   /** Loads the shards of the given sections (all shards when `sections` is omitted). */
   async loadSections(sections?: readonly (string | null)[]): Promise<void> {
     const refs = this.manifest.shards.filter((ref) => !sections || sections.includes(ref.section));
-    await Promise.all(refs.map((ref) => this.loadShard(ref)));
+    await Promise.all(refs.map((ref) => this.#loadShard(ref)));
   }
 
   /**
@@ -157,14 +154,14 @@ export class Catalog {
    * in manifest order.
    */
   async find(id: string, sectionHint?: string): Promise<number | undefined> {
-    const known = this.ids.get(id);
-    if (known !== undefined || this.byShard.size === this.manifest.shards.length) return known;
+    const known = this.#ids.get(id);
+    if (known !== undefined || this.#byShard.size === this.manifest.shards.length) return known;
     const refs = this.manifest.shards
-      .filter((ref) => !this.byShard.has(ref))
+      .filter((ref) => !this.#byShard.has(ref))
       .sort((a, b) => Number(b.section === sectionHint) - Number(a.section === sectionHint));
     for (const ref of refs) {
-      await this.loadShard(ref);
-      const row = this.ids.get(id);
+      await this.#loadShard(ref);
+      const row = this.#ids.get(id);
       if (row !== undefined) return row;
     }
     return undefined;
@@ -172,7 +169,7 @@ export class Catalog {
 
   /** The row's vector, renormalized to unit length as float32. */
   vector(row: number): Float32Array {
-    const stored = this.store.row(row);
+    const stored = this.#store.row(row);
     const inv = this.invNorm[row]!;
     const out = new Float32Array(stored.length);
     for (let d = 0; d < stored.length; d++) out[d] = stored[d]! * inv;
@@ -181,7 +178,7 @@ export class Catalog {
 
   /** Cosine similarity between a unit query vector and one row. */
   cosine(query: Float32Array, row: number): number {
-    return this.store.dot(query, row) * this.invNorm[row]!;
+    return this.#store.dot(query, row) * this.invNorm[row]!;
   }
 
   /**
@@ -195,10 +192,10 @@ export class Catalog {
     pause: Pause,
   ): Promise<void> {
     // Shared by every call: filled and read with no await in between.
-    const scratch = (this.scratch ??= new Float64Array(MAX_SPAN));
+    const scratch = (this.#scratch ??= new Float64Array(MAX_SPAN));
     // Rows per call: bounded by the work, so a JavaScript call stays short however many dims.
     const span =
-      this.store.kind === 'wasm'
+      this.#store.kind === 'wasm'
         ? MAX_SPAN
         : Math.min(MAX_SPAN, Math.max(1, Math.floor(JS_WORK / this.manifest.dims)));
     for (let i = 0; i < rows.length;) {
@@ -214,7 +211,7 @@ export class Catalog {
         j++;
       }
       const last = rows[j - 1]!;
-      this.store.dots(query, first, last + 1, scratch);
+      this.#store.dots(query, first, last + 1, scratch);
       for (let k = i; k < j; k++) {
         const row = rows[k]!;
         out[k] = scratch[row - first]! * this.invNorm[row]!;
@@ -238,17 +235,17 @@ export class Catalog {
         out[k] = recencyAt(this.time[rows[k]!]!, now, halfLifeDays);
       return;
     }
-    let cache = this.recency.get(halfLifeDays);
+    let cache = this.#recency.get(halfLifeDays);
     // A new reference time once `now` drifts far from it, so 2^x stays in range.
     if (!cache || Math.abs(now - cache.t0) > 256 * ms) {
       cache = { t0: now, count: 0, factors: new Float64Array(0) };
       // A few half-lives at once, so calls that alternate between them don't rebuild.
-      if (this.recency.size >= RECENCY_CACHES) {
-        this.recency.delete(this.recency.keys().next().value!);
+      if (this.#recency.size >= RECENCY_CACHES) {
+        this.#recency.delete(this.#recency.keys().next().value!);
       }
-      this.recency.set(halfLifeDays, cache);
+      this.#recency.set(halfLifeDays, cache);
     }
-    const count = this.store.count;
+    const count = this.#store.count;
     if (cache.count < count) {
       if (cache.factors.length < count) {
         const grown = new Float64Array(this.prior.length);
@@ -267,24 +264,24 @@ export class Catalog {
     for (let k = 0; k < rows.length; k++) out[k] = Math.min(1, factors[rows[k]!]! * scale);
   }
 
-  private loadShard(ref: ShardRef): Promise<void> {
-    let pending = this.loading.get(ref);
+  #loadShard(ref: ShardRef): Promise<void> {
+    let pending = this.#loading.get(ref);
     if (!pending) {
-      pending = this.fetchShard(ref);
-      this.loading.set(ref, pending);
+      pending = this.#fetchShard(ref);
+      this.#loading.set(ref, pending);
       // A failed load can be retried by a later call.
-      pending.catch(() => this.loading.delete(ref));
+      pending.catch(() => this.#loading.delete(ref));
     }
     return pending;
   }
 
-  private async fetchShard(ref: ShardRef): Promise<void> {
+  async #fetchShard(ref: ShardRef): Promise<void> {
     const url = new URL(ref.url, this.url);
     // SubtleCrypto is only exposed in secure contexts. Elsewhere (plain-HTTP sites), fetch()
     // checks the hash itself, as Subresource Integrity: slower than digest() where both exist,
     // so only there. A custom `fetch` must honour `integrity` for that check to happen.
     const subtle = globalThis.crypto?.subtle;
-    const response = await this.fetch(
+    const response = await this.#fetch(
       url,
       subtle ? undefined : { integrity: sri(ref.sha256, url) },
     );
@@ -304,13 +301,13 @@ export class Catalog {
     }
     await yieldToPage();
     const { count } = shard;
-    const first = this.store.append(shard.vectors, count);
-    this.grow(first + count);
-    this.sources.push({ first, item: shard.item });
+    const first = this.#store.append(shard.vectors, count);
+    this.#grow(first + count);
+    this.#sources.push({ first, item: shard.item });
     this.invNorm.set(shard.invNorms, first);
     this.prior.set(shard.prior, first);
     this.time.set(shard.time, first);
-    const sections = shard.sections.map((name) => this.sectionId(name));
+    const sections = shard.sections.map((name) => this.#sectionId(name));
     const rows = new Int32Array(count);
     let kept = 0;
     for (let i = 0; i < count; i++) {
@@ -319,26 +316,26 @@ export class Catalog {
       this.section[row] = s < 0 ? -1 : sections[s]!;
       const id = shard.ids[i]!;
       // The row stays stored either way; a duplicate id is just never a candidate.
-      if (this.ids.has(id)) continue;
-      this.ids.set(id, row);
+      if (this.#ids.has(id)) continue;
+      this.#ids.set(id, row);
       rows[kept++] = row;
     }
-    this.byShard.set(ref, rows.slice(0, kept));
-    this.all = undefined;
+    this.#byShard.set(ref, rows.slice(0, kept));
+    this.#all = undefined;
   }
 
   /**
    * A section's index, added when the manifest doesn't list it, so filtering by section works
    * as it did by name whatever the manifest says.
    */
-  private sectionId(name: string): number {
-    let index = this.sectionIndex.get(name);
-    if (index === undefined) this.sectionIndex.set(name, (index = this.sectionIndex.size));
+  #sectionId(name: string): number {
+    let index = this.#sectionIndex.get(name);
+    if (index === undefined) this.#sectionIndex.set(name, (index = this.#sectionIndex.size));
     return index;
   }
 
   /** Makes room in the columns for `rows` rows. */
-  private grow(rows: number): void {
+  #grow(rows: number): void {
     if (rows <= this.prior.length) return;
     const size = Math.max(rows, Math.ceil(this.prior.length * 1.5));
     const resize = <T extends Float32Array | Float64Array | Int32Array>(
