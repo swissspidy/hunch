@@ -1,5 +1,60 @@
 # @swissspidy/hunch
 
+## 0.2.0
+
+### Minor Changes
+
+- [#46](https://github.com/swissspidy/hunch/pull/46) [`dfa0e33`](https://github.com/swissspidy/hunch/commit/dfa0e3302d0d24d9fd092a019b46f069daa4af09) Thanks [@swissspidy](https://github.com/swissspidy)! - Harden web component lifecycle, performance, rendering, and accessibility (with a breaking change to `hunch:click` attribution, per ADR 0009):
+  
+  - **Breaking (`hunch:click` and `click` signals):** List components now record `click` signals and emit `hunch:click` only for clicks on a link (`a` or `[data-hunch-href]`) inside a slot whose resolved `http:`/`https:` `href` matches the slot's primary link, instead of any click inside the slot. Clicks outside a link (such as whitespace or unlinked metadata), links to a different destination (such as a byline), and links without a web `href` are ignored; another link resolving to the same web URL and metadata inside a matching link still count. Also prefer an explicit descendant `[data-hunch-href]` over an earlier `<a>` when choosing a slot's primary link (while keeping an `<a>` that is itself the slot), and ignore clicks whose nearest slot belongs to an outer list.
+    - _What to do:_ Expect lower `hunch:click` counts if your analytics previously captured clicks outside links or on links to different destinations. If a card is made clickable only via JavaScript without a link, wrap or mark the target as an `<a>` or `[data-hunch-href]` with a matching `http:`/`https:` `href` (or listen for `click` yourself and call `hunch.record('click', id)`). If a slot contains a link to another destination before the item link, add `data-hunch-href` to the item link.
+  - Prevent `<hunch-for-you>` from fetching catalog shards for unconsented or cold-start visitors, re-read stored signals after ranking (without calling `hunch.explain()`) to filter out newly hidden items from both personalized and zero-confidence results, and re-check consent after any focus wait before installing cards (falling back with hide buttons hidden if consent was withdrawn).
+  - Preserve `$` replacement patterns (`$$`, `$&`, `$'`, `` $` ``) in `<hunch-for-you>` `because` templates.
+  - Add `disconnectedCallback()` and `isConnected` guards to `SlotsElement` (including after manifest lookup and before `recommend()`), consume pending focus-restoration requests only on commit/failure/disconnect (and bind hide-driven focus and announcements to their originating connection), fall back to `a[href]` when restoring focus to a non-focusable `[data-hunch-href]` marker, commit installed-slot metadata before restoring focus, recheck the render generation after `focus()`, detect focus inside nested shadow roots via `getRootNode().activeElement`, cancel active blur waits on refresh or disconnect, track each live slot's original markup in a `WeakMap` so dynamically added or prepended slots keep their fallback in DOM order, reject synchronous manifest-URL errors from `hunchOf()`, and ignore non-finite numeric attributes.
+  - Add `observedAttributes` (`item`, `manifest`) and `attributeChangedCallback()` to `<hunch-page>` for SPA / View Transitions, keeping the active observation when the resolved manifest URL and item are unchanged, allowing retries after a failed setup, and ignoring superseded outer transitions when cleanup synchronously triggers a nested change.
+  - Remove stale `srcset`/`sizes` on `img[data-hunch-image]` and `srcset` on associated `<picture>` `<source>` elements when filling a slot (restored from the original slot on fallback), while leaving `hidden` untouched so the image box keeps its space (style missing images with `img[data-hunch-image]:not([src])`).
+  - Observe `section` on `<hunch-related>` and `context` on `<hunch-digest>`.
+  - Set `data-hunch-personalized` on `<hunch-digest>` and defer `summarize()` until after slot replacement.
+  - Clear `[data-hunch-announce]` before re-announcing consecutive hides in `<hunch-for-you>`.
+
+- [#49](https://github.com/swissspidy/hunch/pull/49) [`932d679`](https://github.com/swissspidy/hunch/commit/932d67996c6d0783beae3b0cad5aea257f16e0cb) Thanks [@swissspidy](https://github.com/swissspidy)! - Add the WordPress `hunch/digest` ("Since your last visit") block, `showImage` featured image toggle with CLS-safe styles across `hunch/related`, `hunch/for-you`, and `hunch/digest` blocks, and WordPress Site Health status test and debug information integration (`Hunch_Health`).
+
+### Patch Changes
+
+- [#47](https://github.com/swissspidy/hunch/pull/47) [`c5a0509`](https://github.com/swissspidy/hunch/commit/c5a05097e28f66d89328ebe4db7060bf6a961f15) Thanks [@swissspidy](https://github.com/swissspidy)! - Fix build pipeline, PHP/TS prompt format parity, source parsers, query embedder disposal, and CLI resolution edge cases:
+  
+  - Use single-pass prompt substitution in `documentInput()` (TypeScript) and `Hunch_Format::document_input()` (PHP) so `{text}` in titles and `$` patterns (`$$`, `$&`, `$'`, `` $` ``) do not corrupt prompts or diverge `inputHash`.
+  - Match paired attribute quotes and both attribute orders for `article:tag` in `parsePage()`.
+  - Validate `EmbeddingCache` byte length before reading, use unique temporary filenames for atomic writes across `EmbeddingCache`, `build()`, and `Hunch_Writer`, and write shard files atomically.
+  - Prevent `transformersProvider().dispose()` from re-throwing load failures, clear cache and reject `QueryEmbedder.embed()` after `dispose()`, and validate vector finiteness in WordPress `embedPosts()`.
+  - Ignore non-image RSS `<enclosure>` tags, reject non-finite `popularity` in JSON catalogs, and skip sitemap entries missing `<loc>`.
+  - Detect source vs. compiled CLI in `bin/hunch.js` via `existsSync` instead of checking for `node_modules` in the path.
+
+- [#45](https://github.com/swissspidy/hunch/pull/45) [`c3f3c62`](https://github.com/swissspidy/hunch/commit/c3f3c62607bc5faa9e3b4f3b8d4227bb0e9a0c2a) Thanks [@swissspidy](https://github.com/swissspidy)! - Harden core client, WASM similarity kernel, and ranking safety:
+  
+  - Require `dims > 0` for the WebAssembly SIMD vector store, validate `dots()` bounds, chunk spans larger than `MAX_SPAN` to prevent linear-memory overwrites, and handle non-finite query vectors safely.
+  - Guard `Hunch.write()` and `Hunch.setPaused()` against concurrent `Hunch.forget()` calls so deleted signal storage cannot be recreated.
+  - Prevent unhandled promise rejections in `IndexedDbStore.tx()` when transactions abort or error.
+  - Fix `Hunch.related(..., { sections: 'same' })` for unsectioned items so `section: null` shards are loaded and matched.
+  - Clamp non-finite `diversity` and `poolSize` in `ranking()` and return `0` for non-positive `halfLifeDays` in `recencyAt()`.
+  - Short-circuit `Catalog.find()` once all shards are loaded and skip already-loaded shards.
+  - Harden `Hunch.observe()` dwell-time tracking against backward clock skew, redundant `visibilitychange` events, and BFCache `pageshow` restores.
+  - Omit `exclude` from `Hunch.rank()` options to match its contract, deduplicate repeated explicit `follow`/`hide` signals per item in `aggregate()`, validate positive integer `dims` and string `shard.sha256` in `assertManifest()`, and normalize SHA-256 hex comparisons case-insensitively.
+
+- [#48](https://github.com/swissspidy/hunch/pull/48) [`1165070`](https://github.com/swissspidy/hunch/commit/1165070b90fc63f5964c919d406300c843bddc83) Thanks [@swissspidy](https://github.com/swissspidy)! - Improve WordPress plugin reliability, accessibility, scheduled-post pre-embedding, i18n, and PHPUnit test coverage:
+  
+  - Handle HTTP 409 `hunch_busy` as an informational status and guard against stalled cursors in `assets/index.js`.
+  - Refresh `<hunch-for-you>` lists, delete IndexedDB immediately, invalidate `Hunch.shared()` via `forget()`, and dispatch `hunch:forgotten` only on confirmed deletion on WP Consent API withdrawal.
+  - Extract `Hunch_Catalog::primary_category()` so category fallback lookups work with HTML entities like `&`.
+  - Deduplicate catalog items by `id` per output catalog in `Hunch_Catalog::write()` and reject duplicate IDs in `Hunch_Writer::write()`.
+  - Defer `URL.revokeObjectURL()` and guard optional globals/elements in `assets/controls.js`.
+  - Serialize main-thread `embed()` calls and dispose models on partial load failure or model key change.
+  - Respect `priors => 'comments'` in the For You block fallback and hook `set_object_terms` and thumbnail/primary-category meta changes for published candidate posts.
+  - Only schedule catalog regeneration in `Hunch_Catalog::store()` for indexed posts.
+  - Add `role="list"`, `aria-labelledby` with unique heading IDs, configurable `headingLevel` (H2–H6), improved `.hunch-slot__hide` contrast/hit target, and the `hunch_is_indexed` filter (honored in `write()`, `counts()`, `pending()`, and `needs_regeneration()`).
+  - Pre-embed scheduled (`future`) posts in the block editor and REST API as provisional vectors that are discarded if the post changes before publication.
+  - Add full JS (`wp-i18n` + `wp_set_script_translations()`, including `controls.js` plural forms) and PHP i18n support, and expand PHPUnit test coverage.
+
 ## 0.1.0
 
 ### Minor Changes
