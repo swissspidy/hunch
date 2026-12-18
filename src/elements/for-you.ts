@@ -1,16 +1,6 @@
 import type { Hunch, Recommendation } from '../client/index.ts';
 import { aggregate } from '../client/signals.ts';
-import {
-  emit,
-  hunchOf,
-  isPersonalized,
-  LIST_ATTRS,
-  listAttr,
-  markPersonalized,
-  numAttr,
-  rankOptions,
-  SlotsElement,
-} from './slots.ts';
+import { emit, hunchOf, listAttr, numAttr, SlotsElement } from './slots.ts';
 
 /**
  * `<hunch-for-you>`: the visitor's recommendations in server-rendered slots.
@@ -52,31 +42,41 @@ import {
  * states and events are the module's; hiding an item also fires `hunch:hide` (detail: `{ id }`).
  */
 export class HunchForYouElement extends SlotsElement {
-  private consented = false;
+  #consented = false;
   /** Items whose hide is being stored, those stored since the list was last filled, and the
    * number of hide clicks so far. */
-  private hiding = new Set<string>();
-  private stored = new Set<string>();
-  private clicks = 0;
+  #hiding = new Set<string>();
+  #stored = new Set<string>();
+  #clicks = 0;
 
   /** @internal Custom element lifecycle, called by the browser. */
-  static observedAttributes = [...LIST_ATTRS, 'exclude', 'include-seen', 'because', 'because-min'];
+  static observedAttributes = [
+    'manifest',
+    'sections',
+    'diversity',
+    'exclude',
+    'include-seen',
+    'because',
+    'because-min',
+  ];
 
   protected async recommend(
     hunch: Hunch,
     n: number,
     fallback: readonly string[],
   ): Promise<Recommendation[] | null> {
-    this.consented = await hunch.consented();
+    this.#consented = await hunch.consented();
     // Without consent or stored signals the fallback stays, so no shards need to be fetched.
-    const signals = this.consented ? (await hunch.export()).signals : [];
+    const signals = this.#consented ? (await hunch.export()).signals : [];
     if (!signals.length) return null;
     const recommendations = await hunch.recommend({
-      ...rankOptions(this, n),
+      n,
+      sections: listAttr(this, 'sections'),
+      diversity: numAttr(this, 'diversity'),
       exclude: listAttr(this, 'exclude'),
       includeSeen: this.hasAttribute('include-seen'),
     });
-    if (isPersonalized(recommendations)) return recommendations;
+    if (recommendations.some((r) => r.why.confidence > 0)) return recommendations;
     // No profile yet, but an item the visitor hid must not stay in the fallback: show the
     // site's own order without it instead, checking signals directly without fetching shards.
     const agg = aggregate(signals, 0, 1);
@@ -86,13 +86,15 @@ export class HunchForYouElement extends SlotsElement {
   protected rendered(recommendations: Recommendation[] | null): void {
     // Once the list is filled again, the hidden items' buttons are gone, and after a forget()
     // an item may come back to be hidden again. Hides still being stored stay claimed.
-    this.stored.clear();
-    markPersonalized(this, recommendations);
+    this.#stored.clear();
+    this.dataset.hunchPersonalized = String(
+      Boolean(recommendations?.some((r) => r.why.confidence > 0)),
+    );
   }
 
   protected decorate(slot: HTMLElement, rec: Recommendation | undefined): void {
     for (const button of slot.querySelectorAll<HTMLElement>('[data-hunch-hide]'))
-      button.hidden = !this.consented || !slot.dataset.hunchId;
+      button.hidden = !this.#consented || !slot.dataset.hunchId;
     const because = slot.querySelector('[data-hunch-because]');
     if (!because) return;
     // Only where the profile placed the item (most of its score is similarity), naming the item
@@ -115,22 +117,22 @@ export class HunchForYouElement extends SlotsElement {
     const id = slot.dataset.hunchId;
     if (!target.closest('[data-hunch-hide]') || !id) return false;
     // A double click hides once; of quick clicks on several slots, the last one sets the focus.
-    if (this.hiding.has(id)) return true;
-    if (this.stored.has(id)) {
+    if (this.#hiding.has(id)) return true;
+    if (this.#stored.has(id)) {
       // Stored, but the list still shows it (its refresh failed): rank again, store nothing.
       if (this.dataset.hunchState !== 'loading') this.refresh();
       return true;
     }
-    this.hiding.add(id);
-    const click = ++this.clicks;
+    this.#hiding.add(id);
+    const click = ++this.#clicks;
     void hunchOf(this)
       .then((hunch) => hunch.record('hide', id))
       .then((recorded) => {
-        this.hiding.delete(id);
+        this.#hiding.delete(id);
         if (!recorded) return;
         // Later clicks on its button, until the list replaces it, only rank again.
-        this.stored.add(id);
-        if (click === this.clicks) this.focusAfter = index;
+        this.#stored.add(id);
+        if (click === this.#clicks) this.focusAfter = index;
         this.refresh();
         const announce = this.querySelector<HTMLElement>('[data-hunch-announce]');
         if (announce) {
@@ -141,7 +143,7 @@ export class HunchForYouElement extends SlotsElement {
         }
         emit(this, 'hide', { id });
       })
-      .catch(() => this.hiding.delete(id));
+      .catch(() => this.#hiding.delete(id));
     return true;
   }
 }

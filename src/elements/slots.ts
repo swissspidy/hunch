@@ -17,31 +17,27 @@
  *
  * State: `data-hunch-state` is `loading`, `ready` or `error`. Events: `hunch:ready` (detail:
  * `{ recommendations }`) and `hunch:error` (detail: `{ error }`). A click on a link (`a` or
- * `[data-hunch-href]`) inside a slot whose `data-hunch-id` is set records a `click` signal (with
- * consent) and fires `hunch:click`, which bubbles (detail:
- * `{ id, url, position, list, personalized }`: `position` counts from 1, `list` is the element's
- * name, `personalized` is true when "for you" used a profile). Hunch sends neither event
+ * `[data-hunch-href]`) inside a slot whose `data-hunch-id` is set, pointing to the same web URL as
+ * the slot's primary link, records a `click` signal (with consent) and fires `hunch:click`, which
+ * bubbles (detail: `{ id, url, position, list, personalized }`: `position` counts from 1, `list`
+ * is the element's name, `personalized` is true when "for you" used a profile). Secondary links
+ * (such as a byline) and links without a destination are ignored. Hunch sends neither event
  * anywhere: listen to them to count impressions and clicks in your own analytics, without any
  * profile.
  */
 
 import { Hunch, type Recommendation } from '../client/index.ts';
-import { manifestOf } from './config.ts';
+import type { HunchConfig } from './config.ts';
 
 // HTMLElement does not exist during server rendering; the classes are then never defined.
-export const Base: typeof HTMLElement =
-  typeof HTMLElement === 'undefined' ? (class {} as typeof HTMLElement) : HTMLElement;
+export const Base: typeof HTMLElement = globalThis.HTMLElement ?? (class {} as typeof HTMLElement);
 
-const SLOT = '[data-hunch-slot]';
-const LINK = '[data-hunch-href], a';
-
-export const LIST_ATTRS = ['manifest', 'sections', 'diversity'];
+/** Each live slot's server-rendered copy, carried onto its replacements. */
+const originals = new WeakMap<HTMLElement, HTMLElement>();
 
 export abstract class SlotsElement extends Base {
   /** The render generation: each refresh increments it, and stale work checks it. */
   protected run = 0;
-  /** Copies of the server-rendered slots, taken before the first replacement. */
-  private original: HTMLElement[] = [];
   /** The slot to focus after the next replacement (a button in it removed its item). */
   protected focusAfter: number | undefined;
 
@@ -76,7 +72,7 @@ export abstract class SlotsElement extends Base {
     const run = ++this.run;
     this.dataset.hunchState = 'loading';
     const go = (): void => {
-      if (run === this.run && this.isConnected) void this.update(run);
+      if (run === this.run && this.isConnected) void this.#update(run);
     };
     if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 2000 });
     else setTimeout(go, 1);
@@ -91,13 +87,14 @@ export abstract class SlotsElement extends Base {
   /** A click inside a slot: a button the subclass handles, or a link (recorded as `click`). */
   protected onSlotClick?(target: Element, slot: HTMLElement, index: number): boolean;
 
-  private async update(run: number): Promise<void> {
-    const slots = [...this.querySelectorAll<HTMLElement>(SLOT)];
-    const { original } = this;
+  async #update(run: number): Promise<void> {
+    const slots = [...this.querySelectorAll<HTMLElement>('[data-hunch-slot]')];
     // Every refresh starts from the server's markup, not from an earlier ranking's.
-    while (original.length < slots.length) {
-      original.push(slots[original.length]!.cloneNode(true) as HTMLElement);
-    }
+    const sources = slots.map((slot) => {
+      const orig = originals.get(slot) ?? (slot.cloneNode(true) as HTMLElement);
+      originals.set(slot, orig);
+      return orig;
+    });
     // This run's focus request: dropped if the run fails, handed on if a newer run replaces it.
     const focus = this.focusAfter;
     this.focusAfter = undefined;
@@ -107,8 +104,8 @@ export abstract class SlotsElement extends Base {
       return true;
     };
     try {
-      if (!slots.length) throw new Error(`<${this.localName}> has no ${SLOT}`);
-      const fallback = original.map((slot) => slot.dataset.hunchId ?? '').filter(Boolean);
+      if (!slots.length) throw new Error(`<${this.localName}> has no [data-hunch-slot]`);
+      const fallback = sources.map((slot) => slot.dataset.hunchId!).filter(Boolean);
       const recommendations = await this.recommend(await hunchOf(this), slots.length, fallback);
       if (stale()) return;
       // Replacing the slot that holds focus would drop focus to the page: wait until it leaves,
@@ -119,12 +116,13 @@ export abstract class SlotsElement extends Base {
       let focusTarget: HTMLElement | undefined;
       let bestDist = Infinity;
       slots.forEach((slot, i) => {
-        const copy = original[i]!.cloneNode(true) as HTMLElement;
+        const copy = sources[i]!.cloneNode(true) as HTMLElement;
         const rec = recommendations?.[i];
         if (rec) fill(copy, rec);
         // Fewer results than slots: an unfilled slot would show a stale or repeated item.
         else if (recommendations) copy.hidden = true;
         this.decorate?.(copy, rec);
+        originals.set(copy, sources[i]!);
         slot.replaceWith(copy);
         if (focus !== undefined && !copy.hidden) {
           const dist = Math.abs(i - focus);
@@ -135,6 +133,9 @@ export abstract class SlotsElement extends Base {
         }
       });
       if (focusTarget) linkOf(focusTarget)?.focus();
+      // focus() fires handlers synchronously; they may refresh or detach the list.
+      // Do not hand the already-consumed focus request back to the next run.
+      if (run !== this.run || !this.isConnected) return;
       this.rendered?.(recommendations, run);
       this.dataset.hunchState = 'ready';
       emit(this, 'ready', { recommendations: recommendations ?? [] });
@@ -149,23 +150,26 @@ export abstract class SlotsElement extends Base {
 
 function handleClick(this: SlotsElement, event: Event): void {
   const target = event.target as Element | null;
-  const slot = target?.closest<HTMLElement>(SLOT);
-  if (!slot || !target) return;
-  const index = [...this.querySelectorAll(SLOT)].indexOf(slot);
-  if (this['onSlotClick']?.(target, slot, index)) {
+  const slot = target?.closest<HTMLElement>('[data-hunch-slot]');
+  if (!slot) return;
+  const index = [...this.querySelectorAll('[data-hunch-slot]')].indexOf(slot);
+  if (this['onSlotClick']?.(target!, slot, index)) {
     event.preventDefault();
     return;
   }
-  const link = target.closest<HTMLAnchorElement>(LINK);
+  const link = target!.closest('[data-hunch-href], a');
   const id = slot.dataset.hunchId;
-  if (!link || !slot.contains(link) || !id) return;
+  const url = webUrl(link?.getAttribute('href'));
+  // Only the slot's own destination counts: skip secondary links (e.g. a byline) and empty anchors.
+  if (!id || !url || !slot.contains(link) || url !== webUrl(linkOf(slot)?.getAttribute('href')))
+    return;
   // For the site's own analytics: which list, which item, at which position. Nothing is sent.
   emit(
     this,
     'click',
     {
       id,
-      url: link.href ?? link.getAttribute('href') ?? '',
+      url,
       position: index + 1,
       list: this.localName,
       personalized: this.dataset.hunchPersonalized === 'true',
@@ -183,16 +187,10 @@ export function emit(el: Element, name: string, detail: unknown, bubbles?: boole
   el.dispatchEvent(new CustomEvent(`hunch:${name}`, { bubbles, detail }));
 }
 
-export function isPersonalized(recommendations: Recommendation[] | null): boolean {
-  return Boolean(recommendations?.some((r) => r.why.confidence > 0));
-}
-
-export function markPersonalized(el: HTMLElement, recommendations: Recommendation[] | null): void {
-  el.dataset.hunchPersonalized = String(isPersonalized(recommendations));
-}
-
 export function hunchOf(el: Element): Promise<Hunch> {
-  const manifest = manifestOf(el);
+  const manifest =
+    el.getAttribute('manifest') ??
+    (globalThis as { HunchConfig?: HunchConfig }).HunchConfig?.manifest;
   if (!manifest) return Promise.reject(new Error(`<${el.localName}> needs a manifest`));
   return Hunch.shared(manifest);
 }
@@ -209,15 +207,8 @@ export function listAttr(el: Element, name: string): string[] | undefined {
 
 export function numAttr(el: Element, name: string): number | undefined {
   const value = el.getAttribute(name);
-  const n = value?.trim() ? Number(value) : NaN;
-  return Number.isFinite(n) ? n : undefined;
-}
-
-export function rankOptions(
-  el: Element,
-  n: number,
-): { n: number; sections: string[] | undefined; diversity: number | undefined } {
-  return { n, sections: listAttr(el, 'sections'), diversity: numAttr(el, 'diversity') };
+  const n = value?.trim() ? +value : NaN;
+  return isFinite(n) ? n : undefined;
 }
 
 /** Resolves once no slot holds focus: at once, unless one does. */
@@ -226,8 +217,7 @@ async function blurred(el: HTMLElement): Promise<void> {
     // The focused element itself, also inside open shadow roots (activeElement is their host).
     let focused = document.activeElement;
     while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
-    const slot = focused?.closest(SLOT);
-    if (!slot || !el.contains(slot)) return;
+    if (!el.contains(focused?.closest('[data-hunch-slot]') ?? null)) return;
     // Focus leaves (focusout), or the focused slot is removed: Firefox fires no focusout then.
     await new Promise<void>((resolve) => {
       const done = (): void => {
@@ -245,7 +235,7 @@ async function blurred(el: HTMLElement): Promise<void> {
 }
 
 function linkOf(slot: HTMLElement): HTMLElement | null {
-  return slot.matches('a') ? slot : slot.querySelector<HTMLElement>(LINK);
+  return slot.matches('a') ? slot : slot.querySelector<HTMLElement>('[data-hunch-href], a');
 }
 
 function fill(slot: HTMLElement, rec: Recommendation): void {
@@ -258,47 +248,56 @@ function fill(slot: HTMLElement, rec: Recommendation): void {
     for (const el of [slot, ...slot.querySelectorAll('[aria-label]')]) {
       const label = el.getAttribute('aria-label');
       // The title is the label's last occurrence of it: a prefix (`Article: Art`) may hold it too.
-      const at = label?.lastIndexOf(old) ?? -1;
-      if (label && at >= 0)
+      const at = label ? label.lastIndexOf(old) : -1;
+      if (at >= 0)
         el.setAttribute(
           'aria-label',
-          label.slice(0, at) + rec.title + label.slice(at + old.length),
+          label!.slice(0, at) + rec.title + label!.slice(at + old.length),
         );
     }
   }
   const link = linkOf(slot);
-  if (link) setUrl(link, 'href', rec.url);
+  if (link) {
+    if (webUrl(rec.url)) link.setAttribute('href', rec.url);
+    else link.removeAttribute('href');
+  }
   if (title) title.textContent = rec.title;
   const section = slot.querySelector('[data-hunch-section]');
   if (section) section.textContent = rec.section ?? '';
   const date = slot.querySelector('[data-hunch-date]');
   if (date) {
-    const t = rec.date ? Date.parse(rec.date) : NaN;
-    date.textContent = Number.isFinite(t)
+    const raw = rec.date ?? '';
+    const t = Date.parse(raw);
+    date.textContent = isFinite(t)
       ? new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
           dateStyle: 'medium',
         }).format(t)
-      : (rec.date ?? '');
-    if (date.matches('time')) date.setAttribute('datetime', rec.date ?? '');
+      : raw;
+    if (date.matches('time')) date.setAttribute('datetime', raw);
   }
   const image = slot.querySelector<HTMLImageElement>('img[data-hunch-image]');
   if (image) {
     // Keep the element's box to avoid layout shift; CSS can style `img[data-hunch-image]:not([src])`.
-    setUrl(image, 'src', rec.image);
+    if (webUrl(rec.image)) image.setAttribute('src', rec.image!);
+    else image.removeAttribute('src');
     image.removeAttribute('srcset');
     image.removeAttribute('sizes');
+    if (image.parentElement?.matches('picture'))
+      for (const source of image.parentElement.querySelectorAll('source'))
+        source.removeAttribute('srcset');
     image.alt = '';
   }
 }
 
-function setUrl(el: Element, attr: string, url: string | undefined): void {
+function webUrl(url: string | null | undefined): string {
   // Only web URLs: a javascript: URL from a catalog would run script when clicked.
-  let ok = false;
   try {
-    ok = Boolean(url && /^https?:$/.test(new URL(url, document.baseURI).protocol));
+    if (url?.trim()) {
+      const parsed = new URL(url, document.baseURI);
+      if (/^https?:$/.test(parsed.protocol)) return parsed.href;
+    }
   } catch {
     // Invalid URL.
   }
-  if (ok) el.setAttribute(attr, url!);
-  else el.removeAttribute(attr);
+  return '';
 }

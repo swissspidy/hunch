@@ -9,7 +9,7 @@ import { Base, hunchOf } from './slots.ts';
  * ```
  */
 export class HunchPageElement extends Base {
-  private stop: (() => void) | undefined;
+  #stop: (() => void) | undefined;
 
   /** @internal Custom element lifecycle, called by the browser. */
   static observedAttributes = ['item', 'manifest'];
@@ -20,10 +20,10 @@ export class HunchPageElement extends Base {
     const item = this.getAttribute('item');
     if (!item) return;
     let stopped = false;
-    this.stop = () => (stopped = true);
+    this.#stop = () => (stopped = true);
     hunchOf(this).then(
       (hunch) => {
-        if (!stopped) this.stop = hunch.observe(item);
+        if (!stopped) this.#stop = hunch.observe(item);
       },
       () => {},
     );
@@ -36,7 +36,7 @@ export class HunchPageElement extends Base {
 
   /** @internal Custom element lifecycle, called by the browser. */
   disconnectedCallback(): void {
-    this.stop?.();
-    this.stop = undefined;
+    this.#stop?.();
+    this.#stop = undefined;
   }
 }

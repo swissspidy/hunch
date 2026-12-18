@@ -71,12 +71,24 @@ class FakeElement {
     return this.attributes.has(name);
   }
 
+  get parentElement(): FakeElement | null {
+    return this.parent;
+  }
+
   append(...nodes: FakeElement[]): void {
     for (const node of nodes) {
       node.parent = this;
       node.setConnected(this.isConnected);
       this.children.push(node);
     }
+  }
+
+  prepend(...nodes: FakeElement[]): void {
+    for (const node of nodes) {
+      node.parent = this;
+      node.setConnected(this.isConnected);
+    }
+    this.children.unshift(...nodes);
   }
 
   setConnected(value: boolean): void {
@@ -146,6 +158,8 @@ class FakeElement {
   focus(): void {
     this.focused = true;
     fakeDocument.activeElement = this;
+    this.dispatchEvent({ type: 'focus', target: this, bubbles: false } as unknown as Event);
+    this.dispatchEvent({ type: 'focusin', target: this, bubbles: true } as unknown as Event);
   }
 
   addEventListener(type: string, listener: EventListener): void {
@@ -160,8 +174,8 @@ class FakeElement {
 
   dispatchEvent(event: Event): boolean {
     const set = this.listeners.get(event.type);
-    if (!set) return true;
-    for (const fn of Array.from(set)) fn.call(this, event);
+    if (set) for (const fn of Array.from(set)) fn.call(this, event);
+    if (event.bubbles) this.parent?.dispatchEvent(event);
     return true;
   }
 }
@@ -556,6 +570,199 @@ test('F13: SlotsElement handles dynamically added slots before refresh()', async
   }
 });
 
+test('F13: SlotsElement preserves fallback order when a slot is prepended', async () => {
+  const origShared = Hunch.shared;
+  let consented = false;
+  let recs: Recommendation[] = [];
+  Hunch.shared = async () =>
+    ({
+      consented: async () => consented,
+      export: async () => ({
+        signals: consented ? [{ itemId: 'seed', kind: 'view', weight: 1, at: 1 }] : [],
+      }),
+      recommend: async () => recs,
+    }) as unknown as Hunch;
+
+  try {
+    // Unconsented: start with A, render, prepend B, refresh -> B, A (not A, A).
+    const el = new HunchForYouElement() as unknown as FakeElement &
+      InstanceType<typeof HunchForYouElement>;
+    el.localName = 'hunch-for-you';
+    el.setAttribute('manifest', 'http://site/f13-prepend.json');
+    el.append(makeSlot('a', 'Fallback A'));
+    el.setConnected(true);
+
+    const first = waitEvent(el, 'hunch:ready');
+    el.connectedCallback();
+    await first;
+
+    el.prepend(makeSlot('b', 'Fallback B'));
+    const second = waitEvent(el, 'hunch:ready');
+    el.refresh();
+    await second;
+
+    assert.deepEqual(
+      el
+        .querySelectorAll('[data-hunch-slot]')
+        .map((s) => [s.dataset.hunchId, s.querySelector('[data-hunch-title]')?.textContent]),
+      [
+        ['b', 'Fallback B'],
+        ['a', 'Fallback A'],
+      ],
+    );
+
+    // After a personalized render, prepending C must not snapshot a ranked item as fallback.
+    consented = true;
+    recs = [makeRec({ id: 'rec-1', title: 'Rec 1' }), makeRec({ id: 'rec-2', title: 'Rec 2' })];
+    const personalized = waitEvent(el, 'hunch:ready');
+    el.refresh();
+    await personalized;
+    assert.deepEqual(
+      el.querySelectorAll('[data-hunch-slot]').map((s) => s.dataset.hunchId),
+      ['rec-1', 'rec-2'],
+    );
+
+    el.prepend(makeSlot('c', 'Fallback C'));
+    consented = false;
+    recs = [];
+    const reverted = waitEvent(el, 'hunch:ready');
+    el.refresh();
+    await reverted;
+
+    assert.deepEqual(
+      el
+        .querySelectorAll('[data-hunch-slot]')
+        .map((s) => [s.dataset.hunchId, s.querySelector('[data-hunch-title]')?.textContent]),
+      [
+        ['c', 'Fallback C'],
+        ['b', 'Fallback B'],
+        ['a', 'Fallback A'],
+      ],
+    );
+  } finally {
+    Hunch.shared = origShared;
+  }
+});
+
+test('F13: SlotsElement rechecks render generation after restoring focus', async () => {
+  const origShared = Hunch.shared;
+  const hidden = new Set<string>();
+  Hunch.shared = async () =>
+    ({
+      consented: async () => true,
+      export: async () => ({ signals: [{ itemId: 'seed', kind: 'view', weight: 1, at: 1 }] }),
+      recommend: async (opts: { sections?: string[] }) => {
+        if (opts.sections?.[0] === 'Tech') return [makeRec({ id: 'tech-1', title: 'Tech 1' })];
+        return ['a', 'b', 'c']
+          .filter((id) => !hidden.has(id))
+          .map((id) => makeRec({ id, title: id }));
+      },
+      record: async (_kind: string, id: string) => {
+        hidden.add(id);
+        return true;
+      },
+    }) as unknown as Hunch;
+
+  try {
+    // 1. A focusin handler that detaches the list suppresses rendered() and hunch:ready.
+    const el = new HunchForYouElement() as unknown as FakeElement &
+      InstanceType<typeof HunchForYouElement>;
+    el.localName = 'hunch-for-you';
+    el.setAttribute('manifest', 'http://site/f13-focus-detach.json');
+    el.append(makeSlot('fb-1', 'FB 1'), makeSlot('fb-2', 'FB 2'));
+    el.setConnected(true);
+
+    const init = waitEvent(el, 'hunch:ready');
+    el.connectedCallback();
+    await init;
+
+    let readyAfterDetach = 0;
+    el.addEventListener('hunch:ready', () => readyAfterDetach++);
+    const detached = new Promise<void>((resolve) => {
+      el.addEventListener('focusin', () => {
+        el.setConnected(false);
+        el.disconnectedCallback();
+        resolve();
+      });
+    });
+    el.dataset.hunchPersonalized = 'sentinel';
+
+    const hide = waitEvent(el, 'hunch:hide');
+    el.dispatchEvent({
+      type: 'click',
+      target: el.querySelector('[data-hunch-hide]')!,
+      preventDefault() {},
+    } as unknown as Event);
+    await hide;
+    await detached;
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(el.isConnected, false);
+    assert.equal(readyAfterDetach, 0);
+    assert.equal(el.dataset.hunchState, 'loading');
+    assert.equal(el.dataset.hunchPersonalized, 'sentinel');
+
+    // 2. A focusin handler that starts a new refresh cancels the old commit and does not
+    //    inherit the already-consumed focus request (so the new run waits for focus to leave).
+    hidden.clear();
+    fakeDocument.activeElement = null;
+    const el2 = new HunchForYouElement() as unknown as FakeElement &
+      InstanceType<typeof HunchForYouElement>;
+    el2.localName = 'hunch-for-you';
+    el2.setAttribute('manifest', 'http://site/f13-focus-refresh.json');
+    el2.append(makeSlot('fb-1', 'FB 1'), makeSlot('fb-2', 'FB 2'));
+    el2.setConnected(true);
+
+    const init2 = waitEvent(el2, 'hunch:ready');
+    el2.connectedCallback();
+    await init2;
+
+    const readyIds: string[][] = [];
+    el2.addEventListener('hunch:ready', (ev) => {
+      const recs = (ev as CustomEvent<{ recommendations: Recommendation[] }>).detail
+        .recommendations;
+      readyIds.push(recs.map((r) => r.id));
+    });
+    let triggered = false;
+    const refreshed = new Promise<void>((resolve) => {
+      el2.addEventListener('focusin', () => {
+        if (triggered) return;
+        triggered = true;
+        el2.setAttribute('sections', 'Tech');
+        el2.attributeChangedCallback('sections', null, 'Tech');
+        resolve();
+      });
+    });
+
+    const hide2 = waitEvent(el2, 'hunch:hide');
+    el2.dispatchEvent({
+      type: 'click',
+      target: el2.querySelector('[data-hunch-hide]')!,
+      preventDefault() {},
+    } as unknown as Event);
+    await hide2;
+    await refreshed;
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(triggered, true);
+    // Old run did not commit, and new run is waiting for focus to leave (focusAfter was consumed).
+    assert.deepEqual(readyIds, []);
+    assert.equal(el2.dataset.hunchState, 'loading');
+
+    const nextReady = waitEvent(el2, 'hunch:ready');
+    fakeDocument.activeElement = null;
+    el2.dispatchEvent({ type: 'focusout' } as Event);
+    await nextReady;
+
+    assert.deepEqual(readyIds, [['tech-1']]);
+    assert.equal(el2.dataset.hunchState, 'ready');
+    assert.equal(fakeDocument.activeElement, null, 'consumed focus request must not re-focus');
+  } finally {
+    fakeDocument.activeElement = null;
+    Hunch.shared = origShared;
+  }
+});
+
 test('F13: blurred() removes focusout listener when MutationObserver resolves first', async () => {
   const origShared = Hunch.shared;
   Hunch.shared = async () =>
@@ -666,12 +873,15 @@ test('F14: HunchPageElement observes item/manifest changes and stops old observa
   }
 });
 
-test('F14: SlotsElement.onClick ignores non-link clicks and records link clicks', async () => {
+test('F14: SlotsElement.onClick attributes only links to the recommendation destination', async () => {
   const origShared = Hunch.shared;
   const recorded: [string, string][] = [];
   Hunch.shared = async () =>
     ({
-      related: async () => [makeRec({ id: 'rec-1', title: 'Rec 1', url: 'https://example.com/1' })],
+      related: async () => [
+        makeRec({ id: 'rec-1', title: 'Rec 1', url: 'https://example.com/1' }),
+        makeRec({ id: 'rec-2', title: 'Rec 2', url: 'javascript:alert(1)' }),
+      ],
       record: async (kind: string, id: string) => {
         recorded.push([kind, id]);
         return true;
@@ -684,7 +894,26 @@ test('F14: SlotsElement.onClick ignores non-link clicks and records link clicks'
     el.localName = 'hunch-related';
     el.setAttribute('manifest', 'http://site/f14-click.json');
     el.setAttribute('item', 'p0');
-    el.append(makeSlot('fb-1', 'Fallback 1'));
+
+    const card1 = makeSlot('fb-1', 'Fallback 1');
+    const byline1 = new FakeElement('a');
+    byline1.setAttribute('href', '/authors/ada');
+    byline1.setAttribute('data-byline', '');
+    byline1.textContent = 'Ada';
+    const emptyAnchor = new FakeElement('a');
+    emptyAnchor.setAttribute('data-empty', '');
+    const readMore = new FakeElement('a');
+    readMore.setAttribute('href', '/1');
+    readMore.setAttribute('data-more', '');
+    card1.append(byline1, emptyAnchor, readMore);
+
+    const card2 = makeSlot('fb-2', 'Fallback 2');
+    const byline2 = new FakeElement('a');
+    byline2.setAttribute('href', '/authors/grace');
+    byline2.setAttribute('data-byline', '');
+    card2.append(byline2);
+
+    el.append(card1, card2);
     el.setConnected(true);
 
     const ready = waitEvent(el, 'hunch:ready');
@@ -694,44 +923,57 @@ test('F14: SlotsElement.onClick ignores non-link clicks and records link clicks'
     const clicks: unknown[] = [];
     el.addEventListener('hunch:click', (ev) => clicks.push((ev as CustomEvent).detail));
 
-    // Clicking non-link whitespace / metadata inside the slot must NOT record a click.
-    const slot = el.querySelector('[data-hunch-slot]')!;
-    const because = slot.querySelector('[data-hunch-because]')!;
-    el.dispatchEvent({ type: 'click', target: because, preventDefault() {} } as unknown as Event);
-    el.dispatchEvent({ type: 'click', target: slot, preventDefault() {} } as unknown as Event);
-    await Promise.resolve();
+    const click = (target: FakeElement): void => {
+      el.dispatchEvent({ type: 'click', target, preventDefault() {} } as unknown as Event);
+    };
+
+    const [slot1, slot2] = el.querySelectorAll('[data-hunch-slot]');
+    assert.equal(slot2!.querySelector('a')!.hasAttribute('href'), false);
+
+    // Non-link clicks, secondary byline links, and anchors without an href are all ignored.
+    click(slot1!.querySelector('[data-hunch-because]')!);
+    click(slot1!);
+    click(slot1!.querySelector('[data-byline]')!);
+    click(slot1!.querySelector('[data-empty]')!);
+    click(slot2!.querySelector('[data-hunch-title]')!);
+    click(slot2!.querySelector('[data-byline]')!);
+    await new Promise((r) => setTimeout(r, 5));
     assert.deepEqual(clicks, []);
     assert.deepEqual(recorded, []);
 
-    // Clicking inside the link DOES record a click and fires hunch:click.
-    const titleSpan = slot.querySelector('[data-hunch-title]')!;
-    el.dispatchEvent({ type: 'click', target: titleSpan, preventDefault() {} } as unknown as Event);
+    // Clicking the primary link or an equivalent relative link to the same destination records it.
+    click(slot1!.querySelector('[data-hunch-title]')!);
+    click(slot1!.querySelector('[data-more]')!);
     await new Promise((r) => setTimeout(r, 5));
-    assert.equal(clicks.length, 1);
-    assert.deepEqual(clicks[0], {
+    const expected = {
       id: 'rec-1',
       url: 'https://example.com/1',
       position: 1,
       list: 'hunch-related',
       personalized: false,
-    });
-    assert.deepEqual(recorded, [['click', 'rec-1']]);
+    };
+    assert.deepEqual(clicks, [expected, expected]);
+    assert.deepEqual(recorded, [
+      ['click', 'rec-1'],
+      ['click', 'rec-1'],
+    ]);
   } finally {
     Hunch.shared = origShared;
   }
 });
 
-// --- F15 (S3): img[data-hunch-image] removes srcset/sizes without setting hidden ---
+// --- F15 (S3): img[data-hunch-image] removes srcset/sizes and picture source srcset ---
 
-test('F15: fill() removes srcset/sizes and preserves the box on img[data-hunch-image]', async () => {
+test('F15: fill() clears srcset/sizes and picture sources, and restores them on fallback', async () => {
   const origShared = Hunch.shared;
+  let results: Recommendation[] = [
+    makeRec({ id: 'with-img', title: 'With Image', image: 'https://example.com/new.jpg' }),
+    makeRec({ id: 'no-img', title: 'No Image' }),
+    makeRec({ id: 'bad-img', title: 'Bad Image', image: 'javascript:alert(1)' }),
+  ];
   Hunch.shared = async () =>
     ({
-      related: async () => [
-        makeRec({ id: 'with-img', title: 'With Image', image: 'https://example.com/new.jpg' }),
-        makeRec({ id: 'no-img', title: 'No Image' }),
-        makeRec({ id: 'bad-img', title: 'Bad Image', image: 'javascript:alert(1)' }),
-      ],
+      related: async () => results,
     }) as unknown as Hunch;
 
   try {
@@ -743,12 +985,28 @@ test('F15: fill() removes srcset/sizes and preserves the box on img[data-hunch-i
 
     for (let i = 0; i < 3; i++) {
       const slot = makeSlot(`fb-${i}`, `Fallback ${i}`);
+      const picture = new FakeElement('picture');
+      const avif = new FakeElement('source');
+      avif.setAttribute('type', 'image/avif');
+      avif.setAttribute('srcset', `https://example.com/old-${i}.avif`);
+      const wide = new FakeElement('source');
+      wide.setAttribute('media', '(min-width: 800px)');
+      wide.setAttribute('srcset', `https://example.com/old-${i}-wide.jpg`);
       const img = new FakeElement('img');
       img.setAttribute('data-hunch-image', '');
       img.setAttribute('src', 'https://example.com/old.jpg');
       img.setAttribute('srcset', 'https://example.com/old-2x.jpg 2x');
       img.setAttribute('sizes', '100vw');
-      slot.append(img);
+      picture.append(avif, wide, img);
+
+      // Unrelated picture (e.g. an author avatar) must keep its sources.
+      const avatar = new FakeElement('picture');
+      avatar.setAttribute('data-avatar', '');
+      const avatarSource = new FakeElement('source');
+      avatarSource.setAttribute('srcset', 'https://example.com/ada.webp');
+      avatar.append(avatarSource, new FakeElement('img'));
+
+      slot.append(picture, avatar);
       el.append(slot);
     }
     el.setConnected(true);
@@ -778,6 +1036,37 @@ test('F15: fill() removes srcset/sizes and preserves the box on img[data-hunch-i
     assert.equal(imgs[2]!.hasAttribute('srcset'), false);
     assert.equal(imgs[2]!.hasAttribute('sizes'), false);
     assert.equal(imgs[2]!.hidden, false);
+
+    // Associated <picture> <source> srcset values are cleared on every filled slot.
+    for (const img of imgs) {
+      const sources = img.parentElement!.querySelectorAll('source');
+      assert.equal(sources.length, 2);
+      for (const source of sources) assert.equal(source.hasAttribute('srcset'), false);
+    }
+    // Unrelated <picture> sources stay intact.
+    for (const avatar of el.querySelectorAll('[data-avatar]')) {
+      assert.equal(
+        avatar.querySelector('source')?.getAttribute('srcset'),
+        'https://example.com/ada.webp',
+      );
+    }
+
+    // Returning to the fallback restores the original <picture> sources and <img> attributes.
+    results = [];
+    const fallbackReady = waitEvent(el, 'hunch:ready');
+    el.refresh();
+    await fallbackReady;
+
+    const restored = el.querySelectorAll('img[data-hunch-image]');
+    restored.forEach((img, i) => {
+      assert.equal(img.getAttribute('src'), 'https://example.com/old.jpg');
+      assert.equal(img.getAttribute('srcset'), 'https://example.com/old-2x.jpg 2x');
+      assert.equal(img.getAttribute('sizes'), '100vw');
+      assert.deepEqual(
+        img.parentElement!.querySelectorAll('source').map((s) => s.getAttribute('srcset')),
+        [`https://example.com/old-${i}.avif`, `https://example.com/old-${i}-wide.jpg`],
+      );
+    });
   } finally {
     Hunch.shared = origShared;
   }

@@ -1,4 +1,5 @@
-import { applyPageConfig } from './config.ts';
+import { Hunch } from '../client/index.ts';
+import type { HunchConfig } from './config.ts';
 import { HunchDigestElement } from './digest.ts';
 import { HunchForYouElement } from './for-you.ts';
 import { HunchPageElement } from './page.ts';
@@ -9,16 +10,20 @@ import { HunchRelatedElement } from './related.ts';
  * and for names already taken).
  */
 export function defineElements(): void {
-  if (!globalThis.customElements) return;
+  const registry = globalThis.customElements;
+  if (!registry) return;
   // Before registering: that upgrades the components already in the page.
-  applyPageConfig();
+  const config = (globalThis as { HunchConfig?: HunchConfig }).HunchConfig;
+  if (config) {
+    const { manifest: _, ...options } = config;
+    Hunch.configure(options);
+  }
   for (const [name, element] of [
-    ['related', HunchRelatedElement],
-    ['for-you', HunchForYouElement],
-    ['page', HunchPageElement],
-    ['digest', HunchDigestElement],
+    ['hunch-related', HunchRelatedElement],
+    ['hunch-for-you', HunchForYouElement],
+    ['hunch-page', HunchPageElement],
+    ['hunch-digest', HunchDigestElement],
   ] as const) {
-    const tag = `hunch-${name}`;
-    if (!customElements.get(tag)) customElements.define(tag, element);
+    if (!registry.get(name)) registry.define(name, element);
   }
 }

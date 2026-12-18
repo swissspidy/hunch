@@ -15,8 +15,9 @@
  *
  * State: `data-hunch-state` is `loading`, `ready` or `error` (the fallback stays). Events:
  * `hunch:ready` (detail: `{ recommendations }`) and `hunch:error` (detail: `{ error }`). A
- * click on a link (`a` or `[data-hunch-href]`) inside a slot whose `data-hunch-id` is set
- * records a `click` signal (with consent).
+ * click on a link (`a` or `[data-hunch-href]`) inside a slot whose `data-hunch-id` is set,
+ * pointing to the same web URL as the slot's primary link, records a `click` signal (with
+ * consent); secondary links and links without a destination are ignored.
  *
  * @module @swissspidy/hunch/elements
  */

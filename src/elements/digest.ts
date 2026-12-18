@@ -1,6 +1,6 @@
 import type { Hunch, Recommendation } from '../client/index.ts';
 import { summarize } from '../digest/summarize.ts';
-import { emit, LIST_ATTRS, markPersonalized, rankOptions, SlotsElement } from './slots.ts';
+import { emit, listAttr, numAttr, SlotsElement } from './slots.ts';
 
 /**
  * `<hunch-digest>`: what is new since the visitor's last visit, in server-rendered slots,
@@ -26,13 +26,17 @@ import { emit, LIST_ATTRS, markPersonalized, rankOptions, SlotsElement } from '.
  */
 export class HunchDigestElement extends SlotsElement {
   /** The summary element's server-rendered text, put back on every refresh. */
-  private placeholder: string | undefined;
+  #placeholder: string | undefined;
 
   /** @internal Custom element lifecycle, called by the browser. */
-  static observedAttributes = [...LIST_ATTRS, 'context'];
+  static observedAttributes = ['manifest', 'sections', 'diversity', 'context'];
 
   protected async recommend(hunch: Hunch, n: number): Promise<Recommendation[] | null> {
-    const recommendations = await hunch.sinceLastVisit(rankOptions(this, n));
+    const recommendations = await hunch.sinceLastVisit({
+      n,
+      sections: listAttr(this, 'sections'),
+      diversity: numAttr(this, 'diversity'),
+    });
     return recommendations.length ? recommendations : null;
   }
 
@@ -40,12 +44,11 @@ export class HunchDigestElement extends SlotsElement {
     const items = recommendations ?? [];
     this.dataset.hunchNew = String(items.length);
     this.dataset.hunchSummarized = 'false';
-    markPersonalized(this, recommendations);
+    this.dataset.hunchPersonalized = String(items.some((r) => r.why.confidence > 0));
     const target = this.querySelector<HTMLElement>('[data-hunch-summary]');
     if (!target) return;
     // An earlier summary describes earlier items: start from the server's text again.
-    target.textContent = this.placeholder ??= target.textContent;
-    if (!items.length) return;
+    target.textContent = this.#placeholder ??= target.textContent;
     void summarize(items, { sharedContext: this.getAttribute('context') ?? undefined }).then(
       (summary) => {
         // Only the current refresh's summary: an older one would describe other items.
