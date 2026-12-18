@@ -7,7 +7,7 @@
   const { registerBlockType } = wp.blocks;
   const { createElement: el, Fragment } = wp.element;
   const { InspectorControls, useBlockProps } = wp.blockEditor;
-  const { PanelBody, RangeControl, TextControl } = wp.components;
+  const { PanelBody, RangeControl, TextControl, ToggleControl } = wp.components;
   const ServerSideRender = wp.serverSideRender;
 
   function edit(name, withCount) {
@@ -31,6 +31,18 @@
               min: 1,
               max: 12,
               allowReset: true,
+            }),
+          el(ToggleControl, {
+            label: 'Show featured image',
+            checked: Boolean(attributes.showImage),
+            onChange: (showImage) => setAttributes({ showImage }),
+          }),
+          name === 'hunch/digest' &&
+            el(TextControl, {
+              label: 'Site context',
+              help: 'Optional description of the site for the browser’s summarizer. Defaults to the site title.',
+              value: attributes.context || '',
+              onChange: (value) => setAttributes({ context: value }),
             }),
         ),
       );
@@ -74,6 +86,12 @@
       true,
     ],
     [
+      'hunch/digest',
+      'Since your last visit (Hunch)',
+      'Posts published since the reader’s last visit, ranked for them with an optional summary.',
+      true,
+    ],
+    [
       'hunch/privacy-controls',
       'Personalization controls (Hunch)',
       'Lets readers turn personalization on, pause it, export or forget it.',
@@ -81,6 +99,20 @@
     ],
   ];
   for (const [name, title, description, withCount] of blocks) {
+    let attributes = {};
+    if (name !== 'hunch/privacy-controls') {
+      attributes = {
+        count: {
+          type: 'number',
+          default: name === 'hunch/for-you' || name === 'hunch/digest' ? 4 : 0,
+        },
+        heading: { type: 'string', default: '' },
+        showImage: { type: 'boolean', default: false },
+      };
+      if (name === 'hunch/digest') {
+        attributes.context = { type: 'string', default: '' };
+      }
+    }
     registerBlockType(name, {
       apiVersion: 3,
       title,
@@ -88,13 +120,7 @@
       category: 'widgets',
       icon: 'list-view',
       usesContext: ['postId'],
-      attributes:
-        name === 'hunch/privacy-controls'
-          ? {}
-          : {
-              count: { type: 'number', default: name === 'hunch/for-you' ? 4 : 0 },
-              heading: { type: 'string', default: '' },
-            },
+      attributes,
       edit: edit(name, withCount),
       save: () => null,
     });

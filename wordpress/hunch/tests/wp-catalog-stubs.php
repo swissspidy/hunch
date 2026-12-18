@@ -242,6 +242,13 @@ if ( ! function_exists( 'add_action' ) ) {
 	}
 }
 
+if ( ! function_exists( 'add_filter' ) ) {
+	function add_filter( $hook, $callback, $priority = 10, $accepted_args = 1 ) {
+		$GLOBALS['hunch_catalog_test']['filters'][] = array( $hook, $callback, $priority, $accepted_args );
+		return true;
+	}
+}
+
 if ( ! function_exists( 'strip_shortcodes' ) ) {
 	function strip_shortcodes( $content ) {
 		return (string) $content;
@@ -278,8 +285,14 @@ if ( ! function_exists( 'get_cat_ID' ) ) {
 
 if ( ! function_exists( 'get_the_post_thumbnail_url' ) ) {
 	function get_the_post_thumbnail_url( $post, $size = 'post-thumbnail' ) {
-		unset( $post, $size );
-		return false;
+		unset( $size );
+		$post = get_post( $post );
+		if ( ! $post ) {
+			return false;
+		}
+		return isset( $GLOBALS['hunch_catalog_test']['thumbnails'][ $post->ID ] )
+			? $GLOBALS['hunch_catalog_test']['thumbnails'][ $post->ID ]
+			: false;
 	}
 }
 
@@ -418,5 +431,29 @@ if ( ! function_exists( 'rest_ensure_response' ) ) {
 if ( ! function_exists( 'sanitize_key' ) ) {
 	function sanitize_key( $key ) {
 		return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
+	}
+}
+
+if ( ! function_exists( 'get_the_ID' ) ) {
+	function get_the_ID() { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid -- matches WP core.
+		$post = isset( $GLOBALS['hunch_catalog_test']['current_post'] ) ? $GLOBALS['hunch_catalog_test']['current_post'] : null;
+		return $post instanceof WP_Post ? (int) $post->ID : 0;
+	}
+}
+
+if ( ! function_exists( 'get_bloginfo' ) ) {
+	function get_bloginfo( $show = '', $filter = 'raw' ) {
+		unset( $filter );
+		if ( isset( $GLOBALS['hunch_catalog_test']['bloginfo'][ $show ] ) ) {
+			return (string) $GLOBALS['hunch_catalog_test']['bloginfo'][ $show ];
+		}
+		return 'name' === $show ? 'Test Site' : '';
+	}
+}
+
+if ( ! function_exists( 'get_block_wrapper_attributes' ) ) {
+	function get_block_wrapper_attributes( $extra_attributes = array() ) {
+		$class = isset( $extra_attributes['class'] ) ? (string) $extra_attributes['class'] : '';
+		return 'class="' . esc_attr( trim( 'wp-block ' . $class ) ) . '"';
 	}
 }

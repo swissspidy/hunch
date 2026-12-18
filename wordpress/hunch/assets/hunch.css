@@ -90,3 +90,47 @@
 .hunch-controls__buttons button {
   margin-inline-end: 0.5em;
 }
+/* Featured image slot: fixed square box keeps layout shift at zero when swapping posts. */
+.hunch-list--images .hunch-slot {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 0.75em;
+  align-content: center;
+}
+.hunch-list--images.hunch-list--personal .hunch-slot {
+  grid-template-rows: auto auto auto;
+}
+.hunch-slot__image {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  width: 4.5em;
+  height: 4.5em;
+  object-fit: cover;
+  border-radius: 4px;
+  align-self: center;
+}
+.hunch-slot__image[hidden] {
+  display: block;
+  visibility: hidden;
+}
+.hunch-list--images .hunch-slot__link,
+.hunch-list--images .hunch-slot__meta,
+.hunch-list--images .hunch-slot__because {
+  grid-column: 2;
+}
+/* Digest summary: fixed height reserves space for the browser's Summarizer with zero CLS. */
+.hunch-digest__summary {
+  box-sizing: border-box;
+  height: 2.6em;
+  margin: 0 0 0.75em;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.hunch-digest__summary:empty {
+  visibility: hidden;
+}
