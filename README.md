@@ -24,7 +24,7 @@ the signals and the ranking function are specified in
    [EmbeddingGemma](https://ai.google.dev/gemma/docs/embeddinggemma) through Transformers.js. It
    writes `manifest.json` and content-hashed binary shards split by section: 256-dimensional
    int8 vectors, about 260 KB gzipped per 1,000 items (about 130 KB at 128 dimensions).
-2. **In the browser**, the client (9.3 KB gzipped, no dependencies) fetches the manifest and
+2. **In the browser**, the client (9.1 KB gzipped, no dependencies) fetches the manifest and
    only the shards it needs, which cache immutably; returning readers download only shards that
    changed ([ADR 0012](docs/adr/0012-stable-shards.md)). It ranks by cosine similarity, a small
    recency boost and diversity (MMR), with a small WebAssembly SIMD kernel (and a JavaScript
@@ -196,18 +196,21 @@ is shown and clicked. Count those impressions from the slots
 
 The [WordPress plugin](wordpress/hunch/readme.txt) needs no Node on the server and no CI.
 Posts are embedded with the same pinned EmbeddingGemma in a Web Worker in the editor's browser,
-in wp-admin, on publish and with a "Build index" button, so the editor stays responsive. PHP
-writes the same manifest and shards as the CLI, in `wp-content/uploads/hunch/`. It adds related
-posts after each post, a "For you" block and a block with the visitor's controls, with the
-consent setting of your choice ([ADR 0007](docs/adr/0007-wordpress-plugin.md)).
+in wp-admin, on publish or schedule and with a "Build index" button, so the editor stays
+responsive. PHP writes the same manifest and shards as the CLI, in `wp-content/uploads/hunch/`. It
+adds related posts after each post, "For you" and "Since your last visit" blocks, and a block with
+the visitor's controls, with the consent setting of your choice
+([ADR 0007](docs/adr/0007-wordpress-plugin.md)).
 `npm run wordpress:build` compiles the plugin's scripts and block metadata manifest, bundles the
 client into the plugin and writes `wordpress/hunch.zip`.
 
-For posts published or edited outside the block editor (WP-CLI, the REST API, imports, scheduled
-posts), you can embed from any machine with Node 24+ and `@huggingface/transformers` without
-opening wp-admin: `hunch wp-sync` talks to the `hunch/v1` REST API with an Application Password,
-or pipe `wp hunch pending --all --format=json` (locally or over SSH) through `hunch embed` into
-`wp hunch import - --regenerate`. The agent skill at
+For published posts created or edited outside the block editor (the classic editor, WP-CLI, the REST
+API, imports, or scheduled posts that went live without a current pre-embedded vector), you can
+embed from any machine with Node 24+ and `@huggingface/transformers` without opening wp-admin:
+`hunch wp-sync` talks to the `hunch/v1` REST API with an Application Password, or pipe
+`wp hunch pending --all --format=json` (locally or over SSH) through `hunch embed` into
+`wp hunch import - --regenerate`. Both CLI paths only embed indexed (published) posts and skip
+still-scheduled ones, so sync a scheduled post after it publishes. The agent skill at
 [`.agents/skills/hunch-wordpress-index/SKILL.md`](.agents/skills/hunch-wordpress-index/SKILL.md)
 (installable with `npx skills add swissspidy/hunch`) walks coding agents through both.
 
