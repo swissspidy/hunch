@@ -204,12 +204,13 @@ the visitor's controls, with the consent setting of your choice
 `npm run wordpress:build` compiles the plugin's scripts and block metadata manifest, bundles the
 client into the plugin and writes `wordpress/hunch.zip`.
 
-For posts published or edited outside the block editor (the classic editor, WP-CLI, the REST API,
-imports, or scheduled posts without a current pre-embedded vector), you can embed from any machine
-with Node 24+ and `@huggingface/transformers` without opening wp-admin: `hunch wp-sync` talks to
-the `hunch/v1` REST API with an Application Password,
-or pipe `wp hunch pending --all --format=json` (locally or over SSH) through `hunch embed` into
-`wp hunch import - --regenerate`. The agent skill at
+For published posts created or edited outside the block editor (the classic editor, WP-CLI, the REST
+API, imports, or scheduled posts that went live without a current pre-embedded vector), you can
+embed from any machine with Node 24+ and `@huggingface/transformers` without opening wp-admin:
+`hunch wp-sync` talks to the `hunch/v1` REST API with an Application Password, or pipe
+`wp hunch pending --all --format=json` (locally or over SSH) through `hunch embed` into
+`wp hunch import - --regenerate`. Both CLI paths only embed indexed (published) posts and skip
+still-scheduled ones, so sync a scheduled post after it publishes. The agent skill at
 [`.agents/skills/hunch-wordpress-index/SKILL.md`](.agents/skills/hunch-wordpress-index/SKILL.md)
 (installable with `npx skills add swissspidy/hunch`) walks coding agents through both.
 
