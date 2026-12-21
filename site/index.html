@@ -125,7 +125,7 @@
         </div>
         <dl class="figures">
           <div>
-            <dt>9.3 KB</dt>
+            <dt>9.1 KB</dt>
             <dd>the client, gzipped, with no dependencies</dd>
           </div>
           <div>
@@ -178,8 +178,9 @@ export default defineConfig({
             <h3>WordPress</h3>
             <p>
               No Node on the server and no CI: posts are embedded in a background worker in the
-              editor’s browser on publish, and PHP writes the same files as the CLI. Related posts,
-              a “For you” block and the visitor’s controls.
+              editor’s browser on publish or schedule, and PHP writes the same files as the CLI.
+              Related posts, “For you” and “Since your last visit” blocks, and the visitor’s
+              controls.
             </p>
             <p class="actions">
               <a class="button primary" href="wordpress/playground.html"

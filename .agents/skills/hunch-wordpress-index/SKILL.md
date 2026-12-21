@@ -7,15 +7,18 @@ license: Apache-2.0
 # Updating a WordPress site's Hunch index
 
 The Hunch WordPress plugin does not run EmbeddingGemma in PHP. Automatic embedding only happens in
-the browser when a published post is saved in the block editor. Whenever you create, edit, or
-import posts via WP-CLI, the REST API, or another non-editor path, embed the affected posts with
-Node.js (on your own machine or in CI — **not** on the WordPress server) and rebuild the index.
+the browser when a published or scheduled post is saved in the block editor. Whenever you create,
+edit, or import posts via WP-CLI, the REST API, or another non-editor path, embed the affected
+posts with Node.js (on your own machine or in CI — **not** on the WordPress server) and rebuild the
+index.
 
 ## When embedding is needed
 
-- **New published post** (or scheduled post that just went live, or import): has no vector yet and
-  is omitted from `manifest.json` until embedded. Visitors still see the server-rendered fallback
-  list in the meantime.
+- **New published post** (or import, or a scheduled post that went live without a current
+  pre-embedded vector): has no vector yet and is omitted from `manifest.json` until embedded.
+  Scheduled posts saved in the block editor are pre-embedded provisionally, and that vector is
+  discarded if the post changes before publication without being re-embedded. Visitors still see the
+  server-rendered fallback list in the meantime.
 - **Edited published post**: metadata (title, URL, category, tags, date, image) updates on the next
   regeneration, while the old vector stays in use and is marked stale (`_hunch_stale`) until
   re-embedded.

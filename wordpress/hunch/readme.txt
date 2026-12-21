@@ -16,9 +16,9 @@ Hunch ranks your posts in the visitor's browser. Related posts are ranked by mea
 
 How it works:
 
-1. **Embedding happens in a background worker in your browser, in wp-admin.** When you publish or update a post in the block editor, a Web Worker in your browser turns it into a vector with EmbeddingGemma, an open embedding model, without freezing the editor. Your server runs no model and needs no Node.js. The post's text goes from your site to your browser and nowhere else. The vector (about 3 KB) is stored with the post.
+1. **Embedding happens in a background worker in your browser, in wp-admin.** When you publish, schedule or update a post in the block editor, a Web Worker in your browser turns it into a vector with EmbeddingGemma, an open embedding model, without freezing the editor. Your server runs no model and needs no Node.js. The post's text goes from your site to your browser and nowhere else. The vector (about 3 KB) is stored with the post.
 2. **Your site publishes the vectors as static files** in `wp-content/uploads/hunch/`: a small `manifest.json` and one shard per category. They are rewritten shortly after a post is published, updated or trashed.
-3. **On your pages**, the plugin renders normal lists of your own posts: the newest posts in the same category after each post, and the newest posts in the "For you" block. In the visitor's browser, Hunch's script (12 KB, gzipped) re-ranks them in idle time, slot for slot. Nothing moves on the page.
+3. **On your pages**, the plugin renders normal lists of your own posts: the newest posts in the same category after each post, and the newest posts in the "For you" and "Since your last visit" blocks. In the visitor's browser, Hunch's script (12 KB, gzipped) re-ranks them in idle time, slot for slot. Nothing moves on the page.
 
 The vectors are the same as those the Hunch command-line tool (`npx @swissspidy/hunch build`) makes from your RSS feed with the same model, so you can switch between the two.
 
@@ -26,6 +26,7 @@ The vectors are the same as those the Hunch command-line tool (`npx @swissspidy/
 
 * **Related posts (Hunch)**: posts similar to the current one. Also added after every post's content automatically, unless you turn that off.
 * **For you (Hunch)**: the newest posts, re-ranked for the visitor once they agreed and read a few posts.
+* **Since your last visit (Hunch)**: posts published since a returning visitor's previous visit, ranked for them with their consent, with an optional one-line summary where the browser has a built-in Summarizer. Shows the newest posts otherwise.
 * **Personalization controls (Hunch)**: lets visitors turn personalization on (when you leave consent to them or to the WP Consent API), pause it, export what is stored, or forget it all. Put it on your privacy page.
 
 = Consent =
@@ -44,7 +45,7 @@ The plugin asks before every read or write. Related posts use no visitor data an
 
 1. Upload the plugin and activate it.
 2. Go to Settings → Hunch and click **Build index**. Keep the tab open: your browser downloads the model once (about 300 MB, or 195 MB with the experimental q4 weights; then cached) and embeds every published post. You can stop and continue later.
-3. From then on, publishing in the block editor embeds the post in your browser. Posts published or edited another way (the classic editor, WP-CLI, the REST API, an import, a scheduled post) keep the fallback list or their previous vector until they are embedded: administrators see a notice on the Dashboard and post list linking to **Build index**, or you can embed them from the command line (see the FAQ).
+3. From then on, publishing or scheduling in the block editor embeds the post in your browser. A scheduled post's vector is saved provisionally and added to the index once the post is published (or discarded if the post changes before then without being embedded again). Posts published or edited another way (the classic editor, WP-CLI, the REST API, an import, or a scheduled post without a current vector) keep the fallback list or their previous vector until they are embedded: administrators see a notice on the Dashboard and post list linking to **Build index**, or you can embed them from the command line (see the FAQ).
 
 The manifest should be served with a short cache lifetime and the shards with a long one. On Apache, the plugin writes an `.htaccess` file for this. On nginx:
 
@@ -76,7 +77,7 @@ Pass `--post <id>` to sync specific posts (and `--no-regenerate` if the user lac
 
 = Can I see whether visitors click the recommendations? =
 
-Hunch sends nothing, so it can't count clicks itself. The lists fire a `hunch:click` event in the page when a visitor clicks a post, with the list (`hunch-related` or `hunch-for-you`), the post's position and whether the list was personalized. Forward it to the analytics you already use, for example with a small script in your theme: `document.addEventListener('hunch:click', ({ detail }) => plausible('Recommendation click', { props: { list: detail.list, position: detail.position } }));`. The `hunch:ready` event marks a list as shown.
+Hunch sends nothing, so it can't count clicks itself. The lists fire a `hunch:click` event in the page when a visitor clicks a post, with the list (`hunch-related`, `hunch-for-you` or `hunch-digest`), the post's position and whether the list was personalized. Forward it to the analytics you already use, for example with a small script in your theme: `document.addEventListener('hunch:click', ({ detail }) => plausible('Recommendation click', { props: { list: detail.list, position: detail.position } }));`. The `hunch:ready` event marks a list as shown.
 
 = Does it work with Polylang? =
 
@@ -100,6 +101,7 @@ Its settings, the stored vectors and the files in `wp-content/uploads/hunch/` (w
 
 == Hooks ==
 
+* `hunch_is_indexed` (filter): whether a post belongs in the catalog.
 * `hunch_post_text` (filter): the plain text a post is embedded from.
 * `hunch_post_section` (filter): a post's section; the default is its primary category.
 * `hunch_item` (filter): a post as published in the shards (`id`, `url`, `title`, `section`, `tags`, `date`, `image`, `popularity`).
