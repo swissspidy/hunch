@@ -1,6 +1,6 @@
 # ADR 0008: Large catalogs without long tasks: ranking in slices on the main thread
 
-- Status: Accepted
+- Status: Superseded by [ADR 0013](0013-plain-js-int8-runtime.md)
 - Date: 2026-11-05
 
 ## Context

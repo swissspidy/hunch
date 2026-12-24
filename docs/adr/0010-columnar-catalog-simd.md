@@ -1,6 +1,6 @@
 # ADR 0010: The catalog as columns, and a WebAssembly SIMD kernel
 
-- Status: Accepted
+- Status: Partially superseded by [ADR 0013](0013-plain-js-int8-runtime.md) (columnar catalog kept; WebAssembly SIMD kernel removed)
 - Date: 2026-11-06
 
 ## Context

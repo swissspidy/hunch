@@ -8,8 +8,8 @@ import { gzipSync } from 'node:zlib';
 import { bundleEsm } from './bundle.ts';
 
 const BUDGETS: [label: string, entry: string, gzipBudget: number][] = [
-  ['core (Hunch client)', 'src/client/index.ts', 10 * 1024],
-  ['core + web components', 'src/elements/global.ts', 12 * 1024],
+  ['core (Hunch client)', 'src/client/index.ts', 8 * 1024],
+  ['core + web components', 'src/elements/global.ts', 11 * 1024],
 ];
 
 let failed = false;

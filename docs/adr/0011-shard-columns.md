@@ -1,6 +1,6 @@
 # ADR 0011: The shard as columns, and metadata read on demand
 
-- Status: Accepted
+- Status: Accepted; amended by [ADR 0013](0013-plain-js-int8-runtime.md) (`int8` only)
 - Date: 2026-11-06
 - Replaces the shard layout of [ADR 0001](0001-format-signals-ranking.md), before the first
   release
