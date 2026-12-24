@@ -8,7 +8,8 @@ const posts = Object.values(import.meta.glob('../pages/blog/*.md', { eager: true
 }[];
 const self = Astro.url.pathname;
 // Links in the form the build emits: `/blog/post/`, or `/blog/post.html` with build.format 'file'.
-const href = (post: { url: string }) => (self.endsWith('.html') ? `${post.url}.html` : `${post.url}/`);
+const href = (post: { url: string }) =>
+  self.endsWith('.html') ? `${post.url}.html` : `${post.url}/`;
 const fallback = posts.filter((post) => href(post) !== self).slice(0, 3);
 ---
 
@@ -40,16 +41,14 @@ const fallback = posts.filter((post) => href(post) !== self).slice(0, 3);
       <h2>Related</h2>
       <hunch-related item={self} section={frontmatter.section}>
         <ol>
-          {
-            fallback.map((post) => (
-              <li data-hunch-slot data-hunch-id={href(post)}>
-                <a href={href(post)}>
-                  <span data-hunch-title>{post.frontmatter.title}</span>
-                </a>
-                <span data-hunch-section>{post.frontmatter.section}</span>
-              </li>
-            ))
-          }
+          {fallback.map((post) => (
+            <li data-hunch-slot data-hunch-id={href(post)}>
+              <a href={href(post)}>
+                <span data-hunch-title>{post.frontmatter.title}</span>
+              </a>
+              <span data-hunch-section>{post.frontmatter.section}</span>
+            </li>
+          ))}
         </ol>
       </hunch-related>
     </aside>
