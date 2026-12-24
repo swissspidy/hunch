@@ -57,10 +57,8 @@ export interface SignalStore {
   destroy(): Promise<void>;
   /** Whether the store holds anything (without creating it if not). */
   exists(): Promise<boolean>;
-  /** Returns what `setState()` stored: `paused`, and the visit fields `lastSeen` and `previousVisit`. */
+  /** Returns what `updateState()` stored: `paused`, and the visit fields `lastSeen` and `previousVisit`. */
   getState(): Promise<SignalState>;
-  /** Stores all of `state`, the visit fields included. */
-  setState(state: SignalState): Promise<void>;
   /**
    * Reads the state, applies `update` and stores the result in one step, so concurrent
    * updates (a pause and a visit) cannot overwrite each other. Returns the stored state.
@@ -177,9 +175,6 @@ export class MemoryStore implements SignalStore {
   async getState(): Promise<SignalState> {
     return { ...this.#state };
   }
-  async setState(state: SignalState): Promise<void> {
-    this.#state = { ...state };
-  }
   async updateState(update: (state: SignalState) => SignalState): Promise<SignalState> {
     this.#state = { ...update({ ...this.#state }) };
     return { ...this.#state };
@@ -238,16 +233,11 @@ export class IndexedDbStore implements SignalStore {
     );
   }
 
-  async setState(state: SignalState): Promise<void> {
-    await this.#tx('meta', 'readwrite', (store) => store.put({ key: 'state', ...state }));
-  }
-
   async updateState(update: (state: SignalState) => SignalState): Promise<SignalState> {
     const db = await this.#db();
     const tx = db.transaction('meta', 'readwrite');
     const store = tx.objectStore('meta');
     let next: SignalState | undefined;
-    // The read and the write share one readwrite transaction: IndexedDB runs it alone.
     const read = store.get('state') as IDBRequest<(SignalState & { key: string }) | undefined>;
     read.onsuccess = () => {
       next = update(compactState(read.result));
@@ -262,9 +252,7 @@ export class IndexedDbStore implements SignalStore {
       const open = indexedDB.open(this.#name, 1);
       open.onupgradeneeded = () => {
         const db = open.result;
-        const signals = db.createObjectStore('signals', { keyPath: 'seq', autoIncrement: true });
-        signals.createIndex('itemId', 'itemId');
-        signals.createIndex('at', 'at');
+        db.createObjectStore('signals', { keyPath: 'seq', autoIncrement: true });
         db.createObjectStore('meta', { keyPath: 'key' });
       };
       open.onsuccess = () => {

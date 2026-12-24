@@ -47,7 +47,6 @@ const result = await build({
   outDir: join(OUT, 'hunch'),
   provider,
   dims: 256,
-  quantization: 'int8',
   cacheDir: values.provider === 'hash' ? false : 'demo/hunch-cache',
   // The cache keeps the output reproducible; so does a fixed time.
   now: new Date('2026-11-01T00:00:00Z'),

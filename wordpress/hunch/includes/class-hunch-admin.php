@@ -347,15 +347,6 @@ final class Hunch_Admin {
 							$s
 						);
 						self::select(
-							'quantization',
-							__( 'Quantization', 'hunch' ),
-							array(
-								'int8'    => __( 'int8 (default)', 'hunch' ),
-								'float32' => 'float32',
-							),
-							$s
-						);
-						self::select(
 							'weights',
 							__( 'Model weights', 'hunch' ),
 							array(

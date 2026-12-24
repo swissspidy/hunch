@@ -5,65 +5,19 @@
  * @package Hunch
  */
 
-use PHPUnit\Framework\TestCase;
-
 /**
  * @runClassInSeparateProcess
  * @preserveGlobalState disabled
  */
-final class RestPermissionsTest extends TestCase {
+final class RestPermissionsTest extends Hunch_Catalog_Test_Case {
 
-	protected function setUp(): void {
-		if ( ! defined( 'ABSPATH' ) ) {
-			define( 'ABSPATH', dirname( __DIR__, 2 ) . '/' );
-		}
-		if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
-			define( 'MINUTE_IN_SECONDS', 60 );
-		}
+	protected $extra_stubs = array(
+		'class-wp-rest-request-stub.php',
+	);
 
-		$tests_dir = dirname( __DIR__ );
-		require_once $tests_dir . '/class-wp-error-stub.php';
-		require_once $tests_dir . '/class-wp-post-stub.php';
-		require_once $tests_dir . '/class-wp-query-stub.php';
-		require_once $tests_dir . '/class-wp-rest-request-stub.php';
-		require_once $tests_dir . '/class-wpdb-stub.php';
-		require_once $tests_dir . '/wp-catalog-stubs.php';
-
-		$includes = dirname( $tests_dir ) . '/includes';
-		require_once $includes . '/class-hunch-settings.php';
-		require_once $includes . '/class-hunch-catalog.php';
-		require_once $includes . '/class-hunch-rest.php';
-
-		$GLOBALS['hunch_catalog_test'] = array(
-			'options'      => array(),
-			'transients'   => array(),
-			'posts'        => array(),
-			'meta'         => array(),
-			'filters'      => array(),
-			'caps'         => array(),
-			'current_post' => null,
-			'uploads_dir'  => sys_get_temp_dir(),
-		);
-		$GLOBALS['wpdb']               = new Hunch_Test_WPDB(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- isolated test stub.
-	}
-
-	private function add_post( $id, array $props = array() ) {
-		$post = new WP_Post(
-			array_merge(
-				array(
-					'ID'           => $id,
-					'post_type'    => 'post',
-					'post_status'  => 'publish',
-					'post_title'   => 'Post ' . $id,
-					'post_content' => 'Body ' . $id,
-					'guid'         => 'https://example.com/?p=' . $id,
-				),
-				$props
-			)
-		);
-		$GLOBALS['hunch_catalog_test']['posts'][ $id ] = $post;
-		return $post;
-	}
+	protected $includes = array(
+		'class-hunch-rest.php',
+	);
 
 	public function test_can_manage_requires_manage_options() {
 		$this->assertFalse( Hunch_Rest::can_manage() );

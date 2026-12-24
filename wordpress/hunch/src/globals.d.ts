@@ -4,7 +4,7 @@
  */
 
 import type { Hunch } from '../../../src/client/index.ts';
-import type { HunchConfig } from '../../../src/elements/config.ts';
+import type { HunchConfig } from '../../../src/elements/slots.ts';
 import type { HunchEmbedApi, HunchEmbedConfig } from './types.ts';
 
 declare global {

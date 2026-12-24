@@ -7,7 +7,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { assertManifest, type Manifest, type Quantization } from '../../src/format/manifest.ts';
+import { assertManifest, type Manifest } from '../../src/format/manifest.ts';
 import { decodeShard } from '../../src/format/shard.ts';
 import { build } from '../../src/node/build.ts';
 import { EmbeddingCache } from '../../src/node/cache.ts';
@@ -102,7 +102,6 @@ const provider: EmbeddingProvider = {
 
 interface Options {
   dims: number;
-  quantization: Quantization;
   shardBy?: 'section' | 'none';
   maxShardItems?: number;
   /** The weights variant (default: the CLI's, q8). */
@@ -195,12 +194,12 @@ async function assertSameOutput(nodeDir: string, phpDir: string): Promise<Manife
 }
 
 for (const options of [
-  { dims: 256, quantization: 'int8' },
-  { dims: 128, quantization: 'float32' },
-  { dims: 768, quantization: 'int8', shardBy: 'none' },
-  { dims: 256, quantization: 'int8', maxShardItems: 2 },
+  { dims: 256 },
+  { dims: 128 },
+  { dims: 768, shardBy: 'none' },
+  { dims: 256, maxShardItems: 2 },
   // The plugin's experimental "Model weights: q4" setting.
-  { dims: 256, quantization: 'int8', dtype: 'q4' },
+  { dims: 256, dtype: 'q4' },
 ] satisfies Options[]) {
   test(`PHP writes the Node build's bytes: ${JSON.stringify(options)}`, { skip }, async () => {
     const nodeDir = await tempDir();
@@ -215,7 +214,7 @@ for (const options of [
 }
 
 test('PHP keeps generatedAt and prunes shards as the Node build does', { skip }, async () => {
-  const options: Options = { dims: 256, quantization: 'int8' };
+  const options: Options = { dims: 256 };
   const nodeDir = await tempDir();
   const phpDir = await tempDir();
   // Three builds: the same catalog twice, then one item changed, then another change.
@@ -251,12 +250,7 @@ test(
       { title: 'Long', text: long },
       { title: 'Long 2', text: `${'é'.repeat(4100)}` },
     ];
-    const result = runPhp(
-      await tempDir(),
-      items,
-      { dims: 256, quantization: 'int8' },
-      { html, inputs },
-    );
+    const result = runPhp(await tempDir(), items, { dims: 256 }, { html, inputs });
     // A lone surrogate (&#xD800;) is U+FFFD in UTF-8 on both sides once it is written out.
     assert.deepEqual(
       result.html,
@@ -272,10 +266,10 @@ test(
     );
     assert.equal(
       result.space,
-      (await runNode(await tempDir(), items, { dims: 256, quantization: 'int8' })).manifest.space,
+      (await runNode(await tempDir(), items, { dims: 256 })).manifest.space,
     );
     // q4 weights: another embedding space, so other hashes (a q8 vector is never reused).
-    const q4: Options = { dims: 256, quantization: 'int8', dtype: 'q4' };
+    const q4: Options = { dims: 256, dtype: 'q4' };
     const q4Result = runPhp(await tempDir(), items, q4, { inputs: inputs.slice(0, 1) });
     const q4Cache = await EmbeddingCache.open(modelFor(q4));
     const first = documentInput(model.documentPrompt, inputs[0]!.title, inputs[0]!.text);

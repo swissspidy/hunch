@@ -73,10 +73,7 @@ try {
 		$hunch_created[] = $hunch_id;
 		$hunch_post      = get_post( $hunch_id );
 		$hunch_vector    = hunch_demo_check( Hunch_Catalog::check_vector( $hunch_item['vector'] ) );
-		Hunch_Catalog::store( $hunch_post, Hunch_Catalog::input( $hunch_post )['hash'], $hunch_vector );
-		// store() doesn't report a failed write (update_post_meta() also returns false for an
-		// unchanged value), so read the vector back.
-		if ( get_post_meta( $hunch_id, Hunch_Catalog::META_VECTOR, true ) !== base64_encode( $hunch_vector ) ) { // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- binary vector data.
+		if ( ! Hunch_Catalog::store( $hunch_post, Hunch_Catalog::input( $hunch_post )['hash'], $hunch_vector ) ) {
 			throw new RuntimeException( 'Hunch demo: a vector was not stored' );
 		}
 	}//end foreach

@@ -11,8 +11,8 @@ export const MANIFEST_FORMAT = 'hunch/manifest';
 /** The manifest format version this release writes and reads (ADR 0009). */
 export const MANIFEST_FORMAT_VERSION = 1;
 
-/** How the shards store vector components: int8 (the default) or float32. */
-export type Quantization = 'int8' | 'float32';
+/** How the shards store vector components (int8). */
+export type Quantization = 'int8';
 
 /** The model that produced the catalog's vectors. */
 export interface ModelInfo {
@@ -138,7 +138,7 @@ export function assertManifest(value: unknown): asserts value is Manifest {
   ) {
     bad('missing space, dims, model or shard URLs');
   }
-  if (m.quantization !== 'int8' && m.quantization !== 'float32') {
+  if (m.quantization !== 'int8') {
     bad(`unknown quantization ${JSON.stringify(m.quantization)}`);
   }
 }

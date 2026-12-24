@@ -22,10 +22,11 @@ before(async () => {
     shell: process.platform === 'win32',
     maxBuffer: 1 << 24,
   });
-  const [info] = JSON.parse(stdout.slice(stdout.indexOf('['))) as {
-    filename: string;
-    files: { path: string }[];
-  }[];
+  const jsonStart = stdout.search(/^\s*[[{]/m);
+  const parsed = JSON.parse(stdout.slice(jsonStart)) as
+    | { filename: string; files: { path: string }[] }[]
+    | Record<string, { filename: string; files: { path: string }[] }>;
+  const info = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0];
   files = info!.files.map((f) => f.path).sort();
   project = join(work, 'consumer');
   await cp('test/fixtures/consumer', project, { recursive: true });

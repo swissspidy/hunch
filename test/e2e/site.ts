@@ -17,7 +17,7 @@ import {
 } from 'playwright-core';
 import { decodeShard } from '../../src/format/shard.ts';
 
-const ENGINES = { chromium, firefox, webkit };
+export const ENGINES = { chromium, firefox, webkit };
 type Engine = keyof typeof ENGINES;
 
 /** The browser the tests run in: `HUNCH_BROWSER=chromium` (the default), `firefox` or `webkit`. */

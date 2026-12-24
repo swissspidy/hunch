@@ -1,6 +1,6 @@
 /**
  * Milestone 4 on the synthetic dataset: Hunch beats the popularity baseline on nDCG@10.
- * The same run is a small ablation (two sizes, int8 and float32) from one embedding pass.
+ * The same run is a small ablation (two sizes) from one embedding pass.
  */
 
 import assert from 'node:assert/strict';
@@ -19,7 +19,6 @@ interface Result {
   catalogs: {
     label: string;
     dims: number;
-    quantization: string;
     embedded: number;
     cached: number;
     bytesPerItem: number;
@@ -29,8 +28,8 @@ interface Result {
 
 test('synthetic evaluation: beats popularity across models, one embedding pass per model', async () => {
   const out = await tempDir();
-  // One process keeps CI time flat: model A at 64 and 128 dims, int8 and float32 (four
-  // catalogs), model B at its own 96 dims, and only the default weights.
+  // One process keeps CI time flat: model A at 64 and 128 dims (two catalogs), model B at its
+  // own 96 dims, and only the default weights.
   await promisify(execFile)(process.execPath, [
     'eval/run.ts',
     '--dataset',
@@ -39,8 +38,6 @@ test('synthetic evaluation: beats popularity across models, one embedding pass p
     'a,b@96',
     '--dims',
     '64,128',
-    '--quantization',
-    'int8,float32',
     '--variants',
     'default',
     '--name',
@@ -60,35 +57,23 @@ test('synthetic evaluation: beats popularity across models, one embedding pass p
   assert.ok(row('random').auc > 0.45 && row('random').auc < 0.55);
   assert.ok(result.impressions > 1000);
 
-  // Ablation: the four catalogs of model A share one embedding pass (the first build embeds,
-  // the others only truncate and quantize).
+  // Ablation: the two catalogs of model A share one embedding pass (the first build embeds,
+  // the second only truncates and quantizes).
   assert.deepEqual(
     result.catalogs.map((c) => c.label),
-    [
-      'model A (64 dims)',
-      'model A (64 dims, float32)',
-      'model A (128 dims)',
-      'model A (128 dims, float32)',
-      'model B (96 dims)',
-    ],
+    ['model A (64 dims)', 'model A (128 dims)', 'model B (96 dims)'],
   );
   for (const c of result.catalogs) assert.equal(c.embedded + c.cached, result.items);
-  // From an empty cache: the first catalog of model A embeds everything, the other three nothing.
+  // From an empty cache: the first catalog of model A embeds everything, the second nothing.
   assert.equal(result.catalogs[0]!.embedded, result.items);
-  for (const c of result.catalogs.slice(1, 4)) assert.equal(c.embedded, 0, c.label);
+  assert.equal(result.catalogs[1]!.embedded, 0, result.catalogs[1]!.label);
   const perItem = (label: string) => result.catalogs.find((c) => c.label === label)!.bytesPerItem;
-  assert.ok(perItem('model A (64 dims, float32)') > perItem('model A (64 dims)'));
   assert.ok(perItem('model A (128 dims)') > perItem('model A (64 dims)'));
-  // Neighbours of one model (64 → 128 at each quantization, int8 → float32 at each size), then
-  // the rest against the model's default catalog (128 dims, int8).
-  assert.deepEqual(result.comparisons.map((c) => `${c.a} → ${c.b}`).sort(), [
-    'model A (128 dims) → model A (128 dims, float32)',
-    'model A (128 dims) → model A (64 dims, float32)',
-    'model A (64 dims) → model A (128 dims)',
-    'model A (64 dims) → model A (64 dims, float32)',
-    'model A (64 dims, float32) → model A (128 dims, float32)',
-  ]);
-  const more = result.comparisons.find((c) => c.b === 'model A (128 dims)')!;
+  assert.deepEqual(
+    result.comparisons.map((c) => `${c.a} → ${c.b}`),
+    ['model A (64 dims) → model A (128 dims)'],
+  );
+  const more = result.comparisons[0]!;
   assert.ok(more.mean > 0 && more.ci95[0] > 0, 'twice the dimensions ranks better here');
 });
 

@@ -3,8 +3,8 @@
  * The HNCH vector shard (ADR 0011), written byte for byte as `encodeShard()` in
  * src/format/shard.ts writes it. No WordPress needed.
  *
- * Layout, little-endian: magic "HNCH", u8 format version (1), u8 quantization (1 = int8,
- * 2 = float32), u16 reserved, u32 dims, u32 count n, u32 header length H, u32 metadata length
+ * Layout, little-endian: magic "HNCH", u8 format version (1), u8 quantization (1 = int8),
+ * u16 reserved, u32 dims, u32 count n, u32 header length H, u32 metadata length
  * M, H bytes of UTF-8 JSON `{ "space", "sections", "ids" }`, zero padding to a multiple of 8;
  * the columns: n float64 priors, n float64 times (ms, NaN without a date), n u32 metadata
  * lengths, n u16 section indexes (0xffff: none); zero padding to a multiple of 4, the rows, and
@@ -21,33 +21,26 @@ defined( 'ABSPATH' ) || defined( 'HUNCH_STANDALONE' ) || exit;
 final class Hunch_Shard {
 
 	const FORMAT_VERSION = 1;
+	const QUANT_INT8     = 1;
 	const FIXED_HEADER   = 24;
 	const NO_SECTION     = 0xffff;
 
 	/**
-	 * One stored row: the model's vector truncated to `$dims` components (Matryoshka),
-	 * renormalized and rounded to float32 as the Node build does, then quantized.
+	 * One stored int8 row: the model's vector truncated to `$dims` components (Matryoshka),
+	 * renormalized and rounded to float32 as the Node build does, then quantized to int8.
 	 *
-	 * @param float[] $vector       The model's output (at least `$dims` long, finite).
-	 * @param int     $dims         Published dimensions.
-	 * @param string  $quantization `int8` or `float32`.
-	 * @return string `$dims` bytes (int8) or `4 * $dims` bytes (float32).
-	 * @throws LengthException          When the vector is shorter than `$dims`.
-	 * @throws InvalidArgumentException When the quantization is unknown.
+	 * @param float[] $vector The model's output (at least `$dims` long, finite).
+	 * @param int     $dims   Published dimensions.
+	 * @return string `$dims` bytes (int8).
+	 * @throws LengthException When the vector is shorter than `$dims`.
 	 */
-	public static function row( array $vector, $dims, $quantization ) {
+	public static function row( array $vector, $dims ) {
 		$vector = array_values( $vector );
 		if ( count( $vector ) < $dims ) {
 			throw new LengthException( sprintf( 'Hunch: cannot truncate %d dims to %d', count( $vector ), $dims ) );
 		}
 		// The Node build keeps the model's output as float32 before truncating it.
 		$unit = self::unit( array_values( (array) unpack( 'g*', pack( 'g*', ...array_slice( $vector, 0, $dims ) ) ) ) );
-		if ( 'float32' === $quantization ) {
-			return pack( 'g*', ...$unit );
-		}
-		if ( 'int8' !== $quantization ) {
-			throw new InvalidArgumentException( 'Hunch: unknown quantization ' . $quantization );
-		}
 		// round( v / max|v| * 127 ), with JavaScript's Math.round (halves round up).
 		$max = 0.0;
 		foreach ( $unit as $x ) {
@@ -65,27 +58,25 @@ final class Hunch_Shard {
 	}
 
 	/**
-	 * Encodes a shard.
+	 * Encodes an int8 shard.
 	 *
-	 * @param string   $space        The embedding space.
-	 * @param array[]  $items        Published items (`id`, `url`, `title`, optional `section`,
-	 *                               `tags`, `date`, `image`, then `prior`), in this key order.
-	 * @param string[] $rows         One row per item, from `row()`.
-	 * @param int      $dims         Published dimensions.
-	 * @param string   $quantization `int8` or `float32`.
+	 * @param string   $space The embedding space.
+	 * @param array[]  $items Published items (`id`, `url`, `title`, optional `section`,
+	 *                        `tags`, `date`, `image`, then `prior`), in this key order.
+	 * @param string[] $rows  One row per item, from `row()`.
+	 * @param int      $dims  Published dimensions.
 	 * @return string The shard file's bytes.
 	 * @throws LengthException When the rows don't match the items or the dimensions.
 	 */
-	public static function encode( $space, array $items, array $rows, $dims, $quantization ) {
+	public static function encode( $space, array $items, array $rows, $dims ) {
 		$items = array_values( $items );
 		$rows  = array_values( $rows );
 		if ( count( $items ) !== count( $rows ) ) {
 			throw new LengthException( sprintf( 'Hunch: %d items but %d vectors', count( $items ), count( $rows ) ) );
 		}
-		$width = 'int8' === $quantization ? 1 : 4;
 		foreach ( $rows as $i => $row ) {
-			if ( strlen( $row ) !== $dims * $width ) {
-				throw new LengthException( sprintf( 'Hunch: row %d has %d bytes, not %d', $i, strlen( $row ), $dims * $width ) );
+			if ( strlen( $row ) !== $dims ) {
+				throw new LengthException( sprintf( 'Hunch: row %d has %d bytes, not %d', $i, strlen( $row ), $dims ) );
 			}
 		}
 		$n             = count( $items );
@@ -129,7 +120,7 @@ final class Hunch_Shard {
 			)
 		);
 		$head     = 'HNCH'
-			. pack( 'CCvVVVV', self::FORMAT_VERSION, 'int8' === $quantization ? 1 : 2, 0, $dims, $n, strlen( $json ), strlen( $metadata ) )
+			. pack( 'CCvVVVV', self::FORMAT_VERSION, self::QUANT_INT8, 0, $dims, $n, strlen( $json ), strlen( $metadata ) )
 			. $json;
 		$head    .= str_repeat( "\0", self::align( strlen( $head ), 8 ) - strlen( $head ) );
 		$columns  = $priors . $times . $lengths . $codes;

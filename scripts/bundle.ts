@@ -1,5 +1,6 @@
 /** esbuild bundles: the script-tag client, the size-budget core, and the WordPress plugin scripts. */
 
+import { fileURLToPath } from 'node:url';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { build, type BuildOptions, type Plugin } from 'esbuild';
@@ -169,4 +170,8 @@ export async function buildBlocksManifest(
   const php = `<?php\n// This file is generated. Do not modify it manually.\nreturn ${toPhpValue(manifest)};\n`;
   await mkdir(dirname(outfile), { recursive: true });
   await writeFile(outfile, php, 'utf8');
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await bundleGlobal('dist/hunch.global.js');
 }

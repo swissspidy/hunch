@@ -28,7 +28,7 @@ import { defineElements } from './define.ts';
 
 defineElements();
 
-export type { HunchConfig } from './config.ts';
+export type { HunchConfig } from './slots.ts';
 export { defineElements } from './define.ts';
 export { HunchDigestElement } from './digest.ts';
 export { HunchForYouElement } from './for-you.ts';

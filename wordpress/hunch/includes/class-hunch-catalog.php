@@ -1093,7 +1093,7 @@ final class Hunch_Catalog {
 				}
 				$index   = count( $items );
 				$items[] = $item;
-				$rows[]  = Hunch_Shard::row( array_values( unpack( 'g*', $bytes ) ), (int) $settings['dims'], $settings['quantization'] );
+				$rows[]  = Hunch_Shard::row( array_values( unpack( 'g*', $bytes ) ), (int) $settings['dims'] );
 				foreach ( $targets as $key ) {
 					$seen_ids[ $key ][ $id ] = true;
 					$groups[ $key ][]        = $index;
@@ -1127,23 +1127,22 @@ final class Hunch_Catalog {
 				self::prepare_dir( self::location()['dir'] );
 				$result                    = Hunch_Writer::write(
 					array(
-						'items'        => array_map(
+						'items'    => array_map(
 							static function ( $i ) use ( $items ) {
 								return $items[ $i ];
 							},
 							$members
 						),
-						'rows'         => array_map(
+						'rows'     => array_map(
 							static function ( $i ) use ( $rows ) {
 								return $rows[ $i ];
 							},
 							$members
 						),
-						'dir'          => $location['dir'],
-						'model'        => self::model(),
-						'dims'         => (int) $settings['dims'],
-						'quantization' => $settings['quantization'],
-						'shard_by'     => 'none' === $settings['sections'] ? 'none' : 'section',
+						'dir'      => $location['dir'],
+						'model'    => self::model(),
+						'dims'     => (int) $settings['dims'],
+						'shard_by' => 'none' === $settings['sections'] ? 'none' : 'section',
 					)
 				);
 				$state['catalogs'][ $key ] = $result['manifest']['version'];

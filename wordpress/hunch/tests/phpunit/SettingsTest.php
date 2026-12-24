@@ -68,35 +68,31 @@ final class SettingsTest extends TestCase {
 	public function test_sanitize_validates_choices_and_falls_back_to_defaults() {
 		$valid = Hunch_Settings::sanitize(
 			array(
-				'sections'     => 'none',
-				'priors'       => 'comments',
-				'dims'         => '512',
-				'quantization' => 'float32',
-				'weights'      => 'q4',
-				'consent'      => 'wp-consent-api',
+				'sections' => 'none',
+				'priors'   => 'comments',
+				'dims'     => '512',
+				'weights'  => 'q4',
+				'consent'  => 'wp-consent-api',
 			)
 		);
 		$this->assertSame( 'none', $valid['sections'] );
 		$this->assertSame( 'comments', $valid['priors'] );
 		$this->assertSame( 512, $valid['dims'] );
-		$this->assertSame( 'float32', $valid['quantization'] );
 		$this->assertSame( 'q4', $valid['weights'] );
 		$this->assertSame( 'wp-consent-api', $valid['consent'] );
 
 		$invalid = Hunch_Settings::sanitize(
 			array(
-				'sections'     => 'invalid',
-				'priors'       => 'views',
-				'dims'         => 999,
-				'quantization' => 'fp16',
-				'weights'      => 'q2',
-				'consent'      => 'custom',
+				'sections' => 'invalid',
+				'priors'   => 'views',
+				'dims'     => 999,
+				'weights'  => 'q2',
+				'consent'  => 'custom',
 			)
 		);
 		$this->assertSame( 'category', $invalid['sections'] );
 		$this->assertSame( 'recency', $invalid['priors'] );
 		$this->assertSame( 256, $invalid['dims'] );
-		$this->assertSame( 'int8', $invalid['quantization'] );
 		$this->assertSame( 'q8', $invalid['weights'] );
 		$this->assertSame( 'optin', $invalid['consent'] );
 	}

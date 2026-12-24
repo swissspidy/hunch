@@ -1,7 +1,7 @@
 /** RSS 2.0, RSS 1.0 (RDF) and Atom 1.0 feeds. */
 
 import { XMLParser } from 'fast-xml-parser';
-import { htmlToText, decodeEntities } from '../text.ts';
+import { compact, decodeEntities, htmlToText, isoDate } from '../text.ts';
 import type { CatalogItem } from '../types.ts';
 
 const ARRAYS = new Set(['item', 'entry', 'category', 'link']);
@@ -96,18 +96,4 @@ function text(value: unknown): string {
 function attr(value: unknown, name: string): string {
   const node = first(value);
   return node && typeof node === 'object' ? String((node as Node)[`@_${name}`] ?? '') : '';
-}
-
-export function isoDate(value: string): string | undefined {
-  if (!value) return undefined;
-  const t = Date.parse(value);
-  return Number.isNaN(t) ? undefined : new Date(t).toISOString();
-}
-
-/** Drops the keys whose value is `undefined` (so JSON output and deep equality stay tidy). */
-export function compact<T extends object>(value: T): T {
-  for (const key of Object.keys(value) as (keyof T)[]) {
-    if (value[key] === undefined) delete value[key];
-  }
-  return value;
 }

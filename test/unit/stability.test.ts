@@ -139,7 +139,7 @@ test('format v1: the writer still writes it', async () => {
       const row = Float32Array.from(shard.vectors.subarray(i * shard.dims, (i + 1) * shard.dims));
       return row.map((x) => x * shard.invNorms[i]!);
     });
-    const again = encodeShard({ space: shard.space, items: shard.items }, rows, shard.dims, 'int8');
+    const again = encodeShard({ space: shard.space, items: shard.items }, rows, shard.dims);
     assert.deepEqual(Buffer.from(again), bytes, url);
   }
   // ...and a build of the same catalog today writes the same format: the same version, the
@@ -150,7 +150,6 @@ test('format v1: the writer still writes it', async () => {
     outDir: out,
     provider: hashProvider(16),
     dims: 8,
-    quantization: 'int8',
     cacheDir: false,
     now: new Date(manifest.generatedAt),
   });

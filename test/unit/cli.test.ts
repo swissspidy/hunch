@@ -47,8 +47,8 @@ test('errors are one line and exit 1', async () => {
     return true;
   });
   await assert.rejects(
-    hunch('build', '--source', 'demo/feed.xml', '--quantization', 'int4'),
-    /int8 or float32/,
+    hunch('build', '--source', 'demo/feed.xml', '--shard-by', 'tag'),
+    /section or none/,
   );
   await assert.rejects(hunch('nope'), /Unknown command nope/);
 });

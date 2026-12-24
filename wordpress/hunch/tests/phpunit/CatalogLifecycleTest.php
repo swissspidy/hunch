@@ -8,149 +8,49 @@
  * @package Hunch
  */
 
-use PHPUnit\Framework\TestCase;
-
 /**
  * @runClassInSeparateProcess
  * @preserveGlobalState disabled
  */
-final class CatalogLifecycleTest extends TestCase {
+final class CatalogLifecycleTest extends Hunch_Catalog_Test_Case {
 
-	/** @var string */
-	private $uploads_dir = '';
+	protected $extra_stubs = array(
+		'class-wp-block-stub.php',
+		'class-wp-block-supports-stub.php',
+		'class-wp-rest-request-stub.php',
+		'class-wp-cli-stub.php',
+		'wp-cli-utils-stubs.php',
+	);
 
-	protected function setUp(): void {
-		$this->uploads_dir = sys_get_temp_dir() . '/hunch-catalog-test-' . bin2hex( random_bytes( 6 ) );
-		mkdir( $this->uploads_dir, 0755, true );
-		$this->bootstrap_stubs();
-	}
+	protected $includes = array(
+		'class-hunch-admin.php',
+		'class-hunch-front.php',
+		'class-hunch-rest.php',
+		'class-hunch-cli.php',
+	);
 
-	protected function tearDown(): void {
-		$this->remove_dir( $this->uploads_dir );
-	}
-
-	private function bootstrap_stubs() {
-		if ( ! defined( 'ABSPATH' ) ) {
-			define( 'ABSPATH', dirname( __DIR__, 2 ) . '/' );
-		}
-		if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
-			define( 'MINUTE_IN_SECONDS', 60 );
-		}
-		if ( ! defined( 'HOUR_IN_SECONDS' ) ) {
-			define( 'HOUR_IN_SECONDS', 3600 );
-		}
-
-		$tests_dir = dirname( __DIR__ );
-		require_once $tests_dir . '/class-wp-error-stub.php';
-		require_once $tests_dir . '/class-wp-post-stub.php';
-		require_once $tests_dir . '/class-wp-query-stub.php';
-		require_once $tests_dir . '/class-wp-block-stub.php';
-		require_once $tests_dir . '/class-wp-block-supports-stub.php';
-		require_once $tests_dir . '/class-wp-rest-request-stub.php';
-		require_once $tests_dir . '/class-wp-cli-stub.php';
-		require_once $tests_dir . '/class-wpdb-stub.php';
-		require_once $tests_dir . '/wp-cli-utils-stubs.php';
-		require_once $tests_dir . '/wp-catalog-stubs.php';
-
-		$includes = dirname( $tests_dir ) . '/includes';
-		require_once $includes . '/class-hunch-settings.php';
-		require_once $includes . '/class-hunch-catalog.php';
-		require_once $includes . '/class-hunch-admin.php';
-		require_once $includes . '/class-hunch-front.php';
-		require_once $includes . '/class-hunch-rest.php';
-		require_once $includes . '/class-hunch-cli.php';
-
-		$GLOBALS['hunch_catalog_test'] = array(
-			'options'         => array(),
-			'transients'      => array(),
-			'posts'           => array(),
-			'meta'            => array(),
-			'queries'         => array(),
-			'cron'            => array(),
-			'cron_clears'     => 0,
-			'runtime_flushes' => 0,
-			'actions'         => array(),
-			'caps'            => array(),
-			'screen'          => null,
-			'current_post'    => null,
-			'styles'          => array(),
-			'scripts'         => array(),
-			'uploads_dir'     => $this->uploads_dir,
-			'cli'             => array(
-				'lines'    => array(),
-				'success'  => array(),
-				'warnings' => array(),
-				'errors'   => array(),
-				'tables'   => array(),
-			),
-		);
-		$GLOBALS['wpdb']               = new Hunch_Test_WPDB(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- isolated test stub.
-	}
-
-	private function add_post( $id, array $props = array() ) {
-		$post = new WP_Post(
-			array_merge(
-				array(
-					'ID'           => $id,
-					'post_type'    => 'post',
-					'post_status'  => 'publish',
-					'post_title'   => 'Post ' . $id,
-					'post_content' => 'Body ' . $id,
-					'guid'         => 'https://example.com/?p=' . $id,
-				),
-				$props
-			)
-		);
-		$GLOBALS['hunch_catalog_test']['posts'][ $id ] = $post;
-		return $post;
-	}
-
-	private function sample_vector_bytes( $seed = 1.0 ) {
-		$values    = array_fill( 0, 768, 0.0 );
-		$values[0] = (float) $seed;
-		$values[1] = 0.5;
-		return pack( 'g*', ...$values );
-	}
+	protected $state_overrides = array(
+		'cli' => array(
+			'lines'    => array(),
+			'success'  => array(),
+			'warnings' => array(),
+			'errors'   => array(),
+			'tables'   => array(),
+		),
+	);
 
 	private function sample_vector_base64( $seed = 1.0 ) {
 		return base64_encode( $this->sample_vector_bytes( $seed ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- binary vector fixture.
 	}
 
 	private function reset_cli_output() {
-		$GLOBALS['hunch_catalog_test']['cli'] = array(
-			'lines'    => array(),
-			'success'  => array(),
-			'warnings' => array(),
-			'errors'   => array(),
-			'tables'   => array(),
-		);
+		$GLOBALS['hunch_catalog_test']['cli'] = $this->state_overrides['cli'];
 	}
 
 	private function render_notice() {
 		ob_start();
 		Hunch_Admin::pending_notice();
 		return (string) ob_get_clean();
-	}
-
-	private function remove_dir( $dir ) {
-		if ( ! is_dir( $dir ) ) {
-			return;
-		}
-		$entries = scandir( $dir );
-		if ( is_array( $entries ) ) {
-			foreach ( $entries as $entry ) {
-				if ( '.' === $entry || '..' === $entry ) {
-					continue;
-				}
-				$path = $dir . '/' . $entry;
-				if ( is_dir( $path ) ) {
-					$this->remove_dir( $path );
-				} else {
-					unlink( $path );
-				}
-			}
-		}
-		rmdir( $dir );
 	}
 
 	public function test_init_registers_headless_and_settings_hooks() {

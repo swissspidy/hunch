@@ -286,3 +286,34 @@ test('repeated lookups for missing IDs do not re-fetch shards once all shards ar
   assert.deepEqual(await ink.related('missing-3'), []);
   assert.equal(log.length, fetchesAfterFirst);
 });
+
+test('tied scores break in manifest order regardless of shard load order', async () => {
+  const tieDir = await tempDir();
+  const base = { text: 'shared identical text', date: '2026-10-01T00:00:00Z' };
+  await build({
+    items: [
+      { id: 'a1', url: '/a1', title: 'Same', section: 'Alpha', ...base },
+      { id: 'b1', url: '/b1', title: 'Same', section: 'Beta', ...base },
+      { id: 'g1', url: '/g1', title: 'Same', section: 'Gamma', ...base },
+    ],
+    outDir: join(tieDir, 'hunch'),
+    provider: hashProvider(),
+    cacheDir: false,
+  });
+  const fetchFn = dirFetch(tieDir);
+  // Load shards in reverse order (Gamma first, then all) vs natural order.
+  const reversed = await Hunch.load({ manifest: MANIFEST, fetch: fetchFn, now });
+  await reversed.related('g1', { sections: 'same', sectionHint: 'Gamma' });
+  const r1 = await reversed.related('g1', { n: 2, diversity: 0 });
+
+  const natural = await Hunch.load({ manifest: MANIFEST, fetch: fetchFn, now });
+  const r2 = await natural.related('g1', { n: 2, diversity: 0 });
+  assert.deepEqual(
+    r1.map((r) => r.id),
+    r2.map((r) => r.id),
+  );
+  assert.deepEqual(
+    r1.map((r) => r.id),
+    ['a1', 'b1'],
+  );
+});

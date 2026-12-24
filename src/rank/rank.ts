@@ -7,13 +7,7 @@
  *   red(c)   = max_{s in picked} rescaled cos(c, s)            (same rescaling as rel)
  *   pick     = argmax_c  (1 - diversity) * base(c) - diversity * red(c)
  *
- * `sim` is the cosine to the query (an item for `related`, the visitor's profile for
- * "for you"); `conf` is how much the query is trusted (1 for `related`, grows with the
- * profile's signal mass). Rescaling puts similarity on the same [0, 1] scale as the prior and
- * recency whatever band of cosines a model uses, so the weights carry over when the model
- * changes. The last line is maximal marginal relevance (MMR), applied greedily over the
- * best-scoring pool. Ties go to the higher prior, then the lower candidate index, so the result
- * is deterministic.
+ * Ties go to the higher prior, then the lower candidate index, so the result is deterministic.
  */
 
 /** The weights of the ranking function's terms (ADR 0001). Not stable: they may change in any release. */
@@ -24,17 +18,6 @@ export interface ScoreWeights {
   prior: number;
   /** Weight of the recency boost. */
   recency: number;
-}
-
-export interface RankInput {
-  /** Cosine similarity of candidate `i` to the query, in [-1, 1]. */
-  similarity(i: number): number;
-  /** Site-provided cold-start prior of candidate `i`, in [0, 1]. */
-  prior(i: number): number;
-  /** Recency of candidate `i`, in [0, 1]. */
-  recency(i: number): number;
-  /** Cosine similarity between two candidates, for diversity. */
-  pairwise(i: number, j: number): number;
 }
 
 export interface RankOptions {
@@ -50,7 +33,7 @@ export interface RankOptions {
 }
 
 export interface Ranked {
-  /** The candidate (whatever the caller's indexes mean). */
+  /** Candidate's position in the input columns. */
   index: number;
   /** The MMR objective when the candidate was picked. */
   score: number;
@@ -72,7 +55,7 @@ export const DEFAULT_WEIGHTS: Readonly<ScoreWeights> = Object.freeze({
   recency: 0.1,
 });
 
-/** The ranking's inputs, one entry per candidate (ADR 0010). */
+/** The ranking's inputs, one entry per candidate. */
 export interface RankColumns {
   /** Cosine similarity of each candidate to the query, in [-1, 1]. */
   similarity: ArrayLike<number>;
@@ -84,37 +67,8 @@ export interface RankColumns {
   pairwise(i: number, j: number): number;
 }
 
-/** Ranks `candidates` and returns the best `options.n`, most relevant first. */
-export function rank(
-  candidates: readonly number[],
-  input: RankInput,
-  options: RankOptions,
-): Ranked[] {
-  // Ties go to the lower candidate: in ascending order, that is the earlier column entry.
-  const sorted = [...candidates].sort((a, b) => a - b);
-  const columns: RankColumns = {
-    similarity: sorted.map((c) => input.similarity(c)),
-    prior: sorted.map((c) => input.prior(c)),
-    recency: sorted.map((c) => input.recency(c)),
-    pairwise: (i, j) => input.pairwise(sorted[i]!, sorted[j]!),
-  };
-  const steps = ranking(columns, options);
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value.map((r) => ({ ...r, index: sorted[r.index]! }));
-}
-
-/**
- * Ranks candidates from their columns: `index` in the result is the candidate's position in
- * them. It pauses after scoring, after choosing the pool and between the diversity picks, so a
- * caller can yield to the page in between
- * (ADR 0008); where it pauses does not change the result. Scoring and choosing the pool run
- * over typed arrays, with objects only for the pool.
- */
-export function* ranking(
-  columns: RankColumns,
-  options: RankOptions,
-): Generator<void, Ranked[], void> {
+/** Ranks candidates from their columns and returns the best `options.n`, most relevant first. */
+export function rank(columns: RankColumns, options: RankOptions): Ranked[] {
   const { n, confidence, weights } = options;
   const diversity = Math.min(1, Math.max(0, options.diversity || 0));
   const { similarity: sims, prior: priors, recency: recencies } = columns;
@@ -128,41 +82,20 @@ export function* ranking(
     if (sim > max) max = sim;
   }
   const spread = max - min;
-  // One candidate, or all equally similar: similarity says nothing.
   const rescale = (sim: number): number =>
     spread > 1e-9 ? Math.min(1, Math.max(0, (sim - min) / spread)) : 0;
   const wSim = weights.similarity * confidence;
   const wPrior = weights.prior * (1 - confidence);
   const wRec = weights.recency;
   const base = new Float64Array(count);
+  const indices = new Int32Array(count);
   for (let k = 0; k < count; k++) {
     base[k] = wSim * rescale(sims[k]!) + wPrior * priors[k]! + wRec * recencies[k]!;
+    indices[k] = k;
   }
-  // Scoring and choosing the pool are a pass each over the candidates: pause in between.
-  yield;
-  // Higher base first, then higher prior, then the earlier candidate: a strict order, so the
-  // result is deterministic.
-  const order = (a: number, b: number): number =>
-    base[b]! - base[a]! || priors[b]! - priors[a]! || a - b;
-  // The best `size` by that order without sorting every candidate: candidates that can still
-  // make it are collected, and the collection is sorted and cut back to `size` whenever it
-  // reaches twice that. O(count log size), and a single sort when every candidate is kept.
   const size = Math.min(count, Math.max(n, options.poolSize || 0));
-  const kept = new Int32Array(Math.min(count, 2 * size));
-  let m = 0;
-  let worst = -1;
-  for (let k = 0; k < count; k++) {
-    if (worst >= 0 && order(k, worst) >= 0) continue;
-    kept[m++] = k;
-    if (m === kept.length && m < count) {
-      kept.sort(order);
-      m = size;
-      worst = kept[size - 1]!;
-    }
-  }
-  const top = kept.subarray(0, m).sort(order).subarray(0, size);
-  yield;
-  const pool: Ranked[] = Array.from(top, (k) => {
+  indices.sort((a, b) => base[b]! - base[a]! || priors[b]! - priors[a]! || a - b);
+  const pool: Ranked[] = Array.from(indices.subarray(0, size), (k) => {
     const similarity = sims[k]!;
     const score = base[k]!;
     return {
@@ -179,7 +112,6 @@ export function* ranking(
   if (diversity <= 0) return pool.slice(0, n);
 
   const picked: Ranked[] = [];
-  // Highest similarity of each pool entry to anything picked so far.
   const redundancy = new Float64Array(pool.length);
   const taken = new Uint8Array(pool.length);
   while (picked.length < n && picked.length < pool.length) {
@@ -188,7 +120,6 @@ export function* ranking(
     for (let k = 0; k < pool.length; k++) {
       if (taken[k]) continue;
       const score = (1 - diversity) * pool[k]!.base - diversity * redundancy[k]!;
-      // Strictly greater: the pool is sorted, so ties keep the better `base`.
       if (score > bestScore) {
         best = k;
         bestScore = score;
@@ -203,22 +134,14 @@ export function* ranking(
       const sim = rescale(columns.pairwise(pool[k]!.index, chosen.index));
       if (sim > redundancy[k]!) redundancy[k] = sim;
     }
-    // Each pick compares the rest of the pool: a long list (`rank(ids)`) pauses between picks.
-    yield;
   }
   return picked;
 }
 
-/** 0.5 ^ (age / halfLife) for an ISO date; 1 for future dates, 0 without a date. */
-export function recency(date: string | undefined, now: number, halfLifeDays: number): number {
-  return recencyAt(date ? Date.parse(date) : NaN, now, halfLifeDays);
-}
-
-/** {@link recency} for a time in milliseconds (NaN: no date), as the catalog stores dates. */
+/** 0.5 ^ (age / halfLife) for a time in milliseconds (NaN: no date); 1 for future dates. */
 export function recencyAt(time: number, now: number, halfLifeDays: number): number {
   if (Number.isNaN(time)) return 0;
   const ageDays = Math.max(0, now - time) / 86_400_000;
-  // Before dividing: a half-life of 0 would make 0 / 0.
   if (ageDays === 0) return 1;
   return halfLifeDays > 0 ? 0.5 ** (ageDays / halfLifeDays) : 0;
 }

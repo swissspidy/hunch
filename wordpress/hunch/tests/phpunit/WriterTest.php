@@ -61,7 +61,7 @@ final class WriterTest extends TestCase {
 	private function write( array $items, array $extra = array() ) {
 		$rows = array();
 		foreach ( $items as $i => $item ) {
-			$rows[] = Hunch_Shard::row( array( $i + 1, 1, -1, 0.5 ), 4, 'int8' );
+			$rows[] = Hunch_Shard::row( array( $i + 1, 1, -1, 0.5 ), 4 );
 		}
 		return Hunch_Writer::write(
 			$extra + array(

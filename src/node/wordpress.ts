@@ -106,26 +106,15 @@ export async function embedJson(raw: string, options: EmbedJsonOptions): Promise
     );
   }
 
-  const toEmbed: PendingPost[] = [];
-  for (const post of entries) {
-    if (post.indexed === false) {
-      options.log(`post ${post.id}: not indexed, skipped`);
-      continue;
-    }
-    if (post.current === true) {
-      options.log(`post ${post.id}: vector is already current, skipped`);
-      continue;
-    }
-    if (post.model) {
-      if (siteModel && !sameModel(siteModel, post.model)) {
-        throw new Error(
-          `post ${post.id} expects ${formatModel(post.model)}, not ${formatModel(siteModel)}`,
-        );
-      }
-      siteModel = post.model;
-    }
-    toEmbed.push(post);
-  }
+  const filtered = filterPendingPosts(
+    entries,
+    siteModel,
+    options.log,
+    (post, expected) =>
+      `post ${post.id} expects ${formatModel(post.model!)}, not ${formatModel(expected)}`,
+  );
+  const toEmbed = filtered.posts;
+  siteModel = filtered.model;
 
   if (toEmbed.length === 0) return [];
 
@@ -238,34 +227,22 @@ export async function syncWordPress(options: WpSyncOptions): Promise<void> {
   try {
     if (options.postIds.length > 0) {
       const ids = [...new Set(options.postIds)];
-      const queue: PendingPost[] = [];
-      let siteModel: SiteModel | undefined;
+      const fetched: PendingPost[] = [];
       for (const id of ids) {
         const res = await request('GET', `posts/${id}/input`);
         if (!res.ok) throw httpError('GET', `posts/${id}/input`, res);
-        const post = parsePost(res.data, `posts/${id}/input`);
-        if (post.indexed === false) {
-          options.log(`post ${id}: not indexed, skipped`);
-          skipped++;
-          continue;
-        }
-        if (post.current === true) {
-          options.log(`post ${id}: vector is already current, skipped`);
-          skipped++;
-          continue;
-        }
-        if (post.model) {
-          if (siteModel && !sameModel(siteModel, post.model)) {
-            throw new Error(
-              `Site model changed mid-sync: expected ${formatModel(siteModel)}, got ${formatModel(post.model)}`,
-            );
-          }
-          siteModel = post.model;
-        }
-        queue.push(post);
+        fetched.push(parsePost(res.data, `posts/${id}/input`));
       }
-      for (let i = 0; i < queue.length; i += options.batchSize) {
-        await uploadBatch(queue.slice(i, i + options.batchSize), siteModel);
+      const filtered = filterPendingPosts(
+        fetched,
+        undefined,
+        options.log,
+        (post, expected) =>
+          `Site model changed mid-sync: expected ${formatModel(expected)}, got ${formatModel(post.model!)}`,
+      );
+      skipped += filtered.skipped;
+      for (let i = 0; i < filtered.posts.length; i += options.batchSize) {
+        await uploadBatch(filtered.posts.slice(i, i + options.batchSize), filtered.model);
       }
     } else {
       const statusRes = await request('GET', 'status');
@@ -523,7 +500,6 @@ interface WpResponse {
   ok: boolean;
   status: number;
   data: unknown;
-  text: string;
   validJson: boolean;
 }
 
@@ -561,7 +537,7 @@ async function wpFetch(
       // Callers decide whether a non-JSON 2xx is an error (e.g. during plain-permalink probing).
     }
   }
-  return { ok: res.ok, status: res.status, data, text, validJson };
+  return { ok: res.ok, status: res.status, data, validJson };
 }
 
 function httpError(method: string, route: string, res: WpResponse): Error {
@@ -641,6 +617,35 @@ function formatModel(
 ): string {
   const variant = m.dtype ? `${m.dtype}${m.file ? `/${m.file}` : ''}, ` : '';
   return `${m.id}@${m.revision} (${variant}${m.nativeDims} dims)`;
+}
+
+function filterPendingPosts(
+  entries: readonly PendingPost[],
+  initialModel: SiteModel | undefined,
+  log: (message: string) => void,
+  mismatchMessage: (post: PendingPost, expected: SiteModel) => string,
+): { posts: PendingPost[]; model: SiteModel | undefined; skipped: number } {
+  const posts: PendingPost[] = [];
+  let model = initialModel;
+  let skipped = 0;
+  for (const post of entries) {
+    if (post.indexed === false) {
+      log(`post ${post.id}: not indexed, skipped`);
+      skipped++;
+      continue;
+    }
+    if (post.current === true) {
+      log(`post ${post.id}: vector is already current, skipped`);
+      skipped++;
+      continue;
+    }
+    if (post.model) {
+      if (model && !sameModel(model, post.model)) throw new Error(mismatchMessage(post, model));
+      model = post.model;
+    }
+    posts.push(post);
+  }
+  return { posts, model, skipped };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -53,74 +53,41 @@ final class Hunch_Health {
 		$last_error   = isset( $state['error'] ) && is_string( $state['error'] ) ? $state['error'] : '';
 
 		if ( '' !== $last_error ) {
-			return array(
-				'label'       => __( 'Hunch failed to build the recommendation index', 'hunch' ),
-				'status'      => 'critical',
-				'badge'       => array(
-					'label' => __( 'Hunch', 'hunch' ),
-					'color' => 'red',
+			return self::result(
+				__( 'Hunch failed to build the recommendation index', 'hunch' ),
+				'critical',
+				sprintf(
+					/* translators: %s: error message from the last catalog build */
+					esc_html__( 'The last Hunch catalog build failed with the following error: %s', 'hunch' ),
+					esc_html( $last_error )
 				),
-				'description' => sprintf(
-					'<p>%s</p>',
-					sprintf(
-						/* translators: %s: error message from the last catalog build */
-						esc_html__( 'The last Hunch catalog build failed with the following error: %s', 'hunch' ),
-						esc_html( $last_error )
-					)
-				),
-				'actions'     => sprintf(
-					'<p><a href="%s">%s</a></p>',
-					esc_url( $settings_url ),
-					esc_html__( 'Review Hunch settings and rebuild the index', 'hunch' )
-				),
-				'test'        => 'hunch_index',
+				__( 'Review Hunch settings and rebuild the index', 'hunch' ),
+				$settings_url
 			);
-		}//end if
+		}
 
 		$location = Hunch_Catalog::location();
 		if ( ! self::is_dir_writable( $location['dir'] ) ) {
-			return array(
-				'label'       => __( 'Hunch catalog directory is not writable', 'hunch' ),
-				'status'      => 'critical',
-				'badge'       => array(
-					'label' => __( 'Hunch', 'hunch' ),
-					'color' => 'red',
+			return self::result(
+				__( 'Hunch catalog directory is not writable', 'hunch' ),
+				'critical',
+				sprintf(
+					/* translators: %s: filesystem path to uploads/hunch/ */
+					esc_html__( 'WordPress cannot write the Hunch manifest and shards to %s. Check directory permissions so the index can be generated.', 'hunch' ),
+					'<code>' . esc_html( $location['dir'] ) . '</code>'
 				),
-				'description' => sprintf(
-					'<p>%s</p>',
-					sprintf(
-						/* translators: %s: filesystem path to uploads/hunch/ */
-						esc_html__( 'WordPress cannot write the Hunch manifest and shards to %s. Check directory permissions so the index can be generated.', 'hunch' ),
-						'<code>' . esc_html( $location['dir'] ) . '</code>'
-					)
-				),
-				'actions'     => sprintf(
-					'<p><a href="%s">%s</a></p>',
-					esc_url( $settings_url ),
-					esc_html__( 'Open Hunch settings', 'hunch' )
-				),
-				'test'        => 'hunch_index',
+				__( 'Open Hunch settings', 'hunch' ),
+				$settings_url
 			);
-		}//end if
+		}
 
 		if ( 'wp-consent-api' === Hunch_Settings::get( 'consent' ) && ! Hunch_Consent::available() ) {
-			return array(
-				'label'       => __( 'Hunch is configured for WP Consent API, but the plugin is not active', 'hunch' ),
-				'status'      => 'recommended',
-				'badge'       => array(
-					'label' => __( 'Hunch', 'hunch' ),
-					'color' => 'orange',
-				),
-				'description' => sprintf(
-					'<p>%s</p>',
-					esc_html__( 'Personalization is set to follow the WP Consent API, but the WP Consent API plugin is not active. Install and activate it, or choose another consent mode in Hunch settings.', 'hunch' )
-				),
-				'actions'     => sprintf(
-					'<p><a href="%s">%s</a></p>',
-					esc_url( $settings_url ),
-					esc_html__( 'Configure Hunch consent settings', 'hunch' )
-				),
-				'test'        => 'hunch_index',
+			return self::result(
+				__( 'Hunch is configured for WP Consent API, but the plugin is not active', 'hunch' ),
+				'recommended',
+				esc_html__( 'Personalization is set to follow the WP Consent API, but the WP Consent API plugin is not active. Install and activate it, or choose another consent mode in Hunch settings.', 'hunch' ),
+				__( 'Configure Hunch consent settings', 'hunch' ),
+				$settings_url
 			);
 		}
 
@@ -129,46 +96,27 @@ final class Hunch_Health {
 		$stale   = (int) $counts['stale'];
 
 		if ( $missing > 0 || $stale > 0 ) {
-			if ( $missing > 0 && $stale > 0 ) {
-				$missing_text = sprintf(
+			$parts = array();
+			if ( $missing > 0 ) {
+				$parts[] = sprintf(
 					/* translators: %d: number of published posts without a vector */
 					_n( '%d published post does not have a vector yet.', '%d published posts do not have a vector yet.', $missing, 'hunch' ),
 					$missing
 				);
-				$stale_text = sprintf(
+			}
+			if ( $stale > 0 ) {
+				$parts[] = sprintf(
 					/* translators: %d: number of published posts edited since embedding */
 					_n( '%d published post changed since it was last embedded.', '%d published posts changed since they were last embedded.', $stale, 'hunch' ),
 					$stale
 				);
-				$detail = $missing_text . ' ' . $stale_text;
-			} elseif ( $missing > 0 ) {
-				$detail = sprintf(
-					/* translators: %d: number of published posts without a vector */
-					_n( '%d published post does not have a vector yet.', '%d published posts do not have a vector yet.', $missing, 'hunch' ),
-					$missing
-				);
-			} else {
-				$detail = sprintf(
-					/* translators: %d: number of published posts edited since embedding */
-					_n( '%d published post changed since it was last embedded.', '%d published posts changed since they were last embedded.', $stale, 'hunch' ),
-					$stale
-				);
-			}//end if
-
-			return array(
-				'label'       => __( 'Hunch recommendation index has pending or stale posts', 'hunch' ),
-				'status'      => 'recommended',
-				'badge'       => array(
-					'label' => __( 'Hunch', 'hunch' ),
-					'color' => 'orange',
-				),
-				'description' => sprintf( '<p>%s</p>', esc_html( $detail ) ),
-				'actions'     => sprintf(
-					'<p><a href="%s">%s</a></p>',
-					esc_url( $settings_url ),
-					esc_html__( 'Build index', 'hunch' )
-				),
-				'test'        => 'hunch_index',
+			}
+			return self::result(
+				__( 'Hunch recommendation index has pending or stale posts', 'hunch' ),
+				'recommended',
+				esc_html( implode( ' ', $parts ) ),
+				__( 'Build index', 'hunch' ),
+				$settings_url
 			);
 		}//end if
 
@@ -177,44 +125,22 @@ final class Hunch_Health {
 		$build_ver = isset( $state['version'] ) && is_string( $state['version'] ) ? $state['version'] : '';
 
 		if ( $embedded > 0 && '' === $build_ver ) {
-			return array(
-				'label'       => __( 'Hunch recommendation catalog has not been built yet', 'hunch' ),
-				'status'      => 'recommended',
-				'badge'       => array(
-					'label' => __( 'Hunch', 'hunch' ),
-					'color' => 'orange',
-				),
-				'description' => sprintf(
-					'<p>%s</p>',
-					esc_html__( 'All published posts have vectors, but the Hunch catalog manifest has not been generated yet. Build the index to publish recommendations.', 'hunch' )
-				),
-				'actions'     => sprintf(
-					'<p><a href="%s">%s</a></p>',
-					esc_url( $settings_url ),
-					esc_html__( 'Build index', 'hunch' )
-				),
-				'test'        => 'hunch_index',
+			return self::result(
+				__( 'Hunch recommendation catalog has not been built yet', 'hunch' ),
+				'recommended',
+				esc_html__( 'All published posts have vectors, but the Hunch catalog manifest has not been generated yet. Build the index to publish recommendations.', 'hunch' ),
+				__( 'Build index', 'hunch' ),
+				$settings_url
 			);
 		}
 
 		if ( Hunch_Catalog::needs_regeneration( $counts, $state ) ) {
-			return array(
-				'label'       => __( 'Hunch recommendation catalog needs to be rebuilt', 'hunch' ),
-				'status'      => 'recommended',
-				'badge'       => array(
-					'label' => __( 'Hunch', 'hunch' ),
-					'color' => 'orange',
-				),
-				'description' => sprintf(
-					'<p>%s</p>',
-					esc_html__( 'Recent changes have not been written to the Hunch catalog yet. A rebuild may already be scheduled, or you can run it now.', 'hunch' )
-				),
-				'actions'     => sprintf(
-					'<p><a href="%s">%s</a></p>',
-					esc_url( $settings_url ),
-					esc_html__( 'Build index', 'hunch' )
-				),
-				'test'        => 'hunch_index',
+			return self::result(
+				__( 'Hunch recommendation catalog needs to be rebuilt', 'hunch' ),
+				'recommended',
+				esc_html__( 'Recent changes have not been written to the Hunch catalog yet. A rebuild may already be scheduled, or you can run it now.', 'hunch' ),
+				__( 'Build index', 'hunch' ),
+				$settings_url
 			);
 		}
 
@@ -229,15 +155,40 @@ final class Hunch_Health {
 			$summary = __( 'Hunch is ready. No published posts need indexing yet.', 'hunch' );
 		}
 
+		return self::result(
+			__( 'Hunch recommendation index is healthy', 'hunch' ),
+			'good',
+			esc_html( $summary )
+		);
+	}
+
+	/**
+	 * Builds a Site Health test result array.
+	 *
+	 * @param string $label       Test summary label.
+	 * @param string $status      Result status (`good`, `recommended`, or `critical`).
+	 * @param string $description Escaped HTML body for the paragraph.
+	 * @param string $action_text Optional action link text.
+	 * @param string $action_url  Optional action link URL.
+	 * @return array{label: string, status: string, badge: array{label: string, color: string}, description: string, actions: string, test: string}
+	 */
+	private static function result( $label, $status, $description, $action_text = '', $action_url = '' ) {
+		$colors = array(
+			'critical'    => 'red',
+			'recommended' => 'orange',
+			'good'        => 'blue',
+		);
 		return array(
-			'label'       => __( 'Hunch recommendation index is healthy', 'hunch' ),
-			'status'      => 'good',
+			'label'       => $label,
+			'status'      => $status,
 			'badge'       => array(
 				'label' => __( 'Hunch', 'hunch' ),
-				'color' => 'blue',
+				'color' => isset( $colors[ $status ] ) ? $colors[ $status ] : 'blue',
 			),
-			'description' => sprintf( '<p>%s</p>', esc_html( $summary ) ),
-			'actions'     => '',
+			'description' => '<p>' . $description . '</p>',
+			'actions'     => '' !== $action_text
+				? sprintf( '<p><a href="%s">%s</a></p>', esc_url( $action_url ), esc_html( $action_text ) )
+				: '',
 			'test'        => 'hunch_index',
 		);
 	}
@@ -278,48 +229,44 @@ final class Hunch_Health {
 		$info['hunch'] = array(
 			'label'  => __( 'Hunch', 'hunch' ),
 			'fields' => array(
-				'version'      => array(
+				'version'    => array(
 					'label' => __( 'Plugin version', 'hunch' ),
 					'value' => $version,
 				),
-				'model'        => array(
+				'model'      => array(
 					'label' => __( 'Embedding model', 'hunch' ),
 					'value' => $model_value,
 				),
-				'dims'         => array(
+				'dims'       => array(
 					'label' => __( 'Dimensions', 'hunch' ),
 					'value' => (int) $settings['dims'],
 				),
-				'quantization' => array(
-					'label' => __( 'Quantization', 'hunch' ),
-					'value' => is_scalar( $settings['quantization'] ) ? (string) $settings['quantization'] : '',
-				),
-				'post_types'   => array(
+				'post_types' => array(
 					'label' => __( 'Post types', 'hunch' ),
 					'value' => $post_types,
 				),
-				'consent'      => array(
+				'consent'    => array(
 					'label' => __( 'Consent mode', 'hunch' ),
 					'value' => is_scalar( $settings['consent'] ) ? (string) $settings['consent'] : '',
 				),
-				'indexed'      => array(
+				'indexed'    => array(
 					'label' => __( 'Indexed posts', 'hunch' ),
 					'value' => (int) $counts['embedded'],
 				),
-				'pending'      => array(
+				'pending'    => array(
 					'label' => __( 'Pending posts', 'hunch' ),
 					'value' => (int) $counts['missing'],
 				),
-				'stale'        => array(
+				'stale'      => array(
 					'label' => __( 'Stale posts', 'hunch' ),
 					'value' => (int) $counts['stale'],
 				),
-				'last_build'   => array(
+				'last_build' => array(
 					'label' => __( 'Last build', 'hunch' ),
 					'value' => $last_build_value,
 					'debug' => '' !== $generated_at ? $last_build_value : 'never',
 				),
-				'last_error'   => array(
+				'last_error' => array(
 					'label' => __( 'Last build error', 'hunch' ),
 					'value' => '' !== $last_error ? $last_error : __( 'None', 'hunch' ),
 					'debug' => '' !== $last_error ? $last_error : 'none',

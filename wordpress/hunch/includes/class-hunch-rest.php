@@ -139,10 +139,7 @@ final class Hunch_Rest {
 		$post       = get_post( (int) $request['id'] );
 		$input      = Hunch_Catalog::input( $post );
 		$indexed    = Hunch_Catalog::is_indexed( $post );
-		$embeddable = $indexed
-			|| ( 'future' === $post->post_status
-				&& '' === $post->post_password
-				&& in_array( $post->post_type, (array) Hunch_Settings::get( 'post_types' ), true ) );
+		$embeddable = $indexed || ( 'future' === $post->post_status && '' === $post->post_password );
 		return rest_ensure_response(
 			array(
 				'id'         => $post->ID,

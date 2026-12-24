@@ -2,16 +2,26 @@
 
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { text as readStreamText } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { assertManifest, type Quantization } from '../format/manifest.ts';
+import { assertManifest } from '../format/manifest.ts';
 import { build } from './build.ts';
 import { hashProvider } from './providers/hash.ts';
 import { transformersProvider } from './providers/transformers.ts';
 import type { EmbeddingProvider } from './providers/types.ts';
-import { loadSource, type SourceKind } from './sources/index.ts';
+import { fetchText, loadSource, type SourceKind } from './sources/index.ts';
 import type { CatalogItem } from './types.ts';
 import { embedJson, syncWordPress } from './wordpress.ts';
+
+const PROVIDER_OPTIONS = {
+  provider: { type: 'string', default: 'transformers' },
+  model: { type: 'string' },
+  revision: { type: 'string' },
+  dtype: { type: 'string' },
+  'native-dims': { type: 'string' },
+  quiet: { type: 'boolean', default: false },
+} as const;
 
 const HELP = `Usage: hunch <command> [options]
 
@@ -32,7 +42,6 @@ hunch build --source <file|url> [--source …] --out <dir> [options]
   --dtype <dtype>         Weights variant: fp32 | q8 (default) | q4 (experimental, smaller)
   --native-dims <n>       Output size of a model other than EmbeddingGemma
   --dims <n>              Published dimensions (Matryoshka truncation; default 256)
-  --quantization <q>      int8 (default) | float32
   --shard-by <how>        section (default) | none
   --max-shard-items <n>   Most items in a shard (default 2000)
   --cache-dir <dir>       Embedding cache (default: .hunch-cache)
@@ -101,34 +110,24 @@ async function buildCommand(argv: string[]): Promise<void> {
     args: argv,
     strict: true,
     options: {
+      ...PROVIDER_OPTIONS,
       source: { type: 'string', multiple: true },
       'source-kind': { type: 'string' },
       limit: { type: 'string' },
       out: { type: 'string', default: 'hunch' },
-      provider: { type: 'string', default: 'transformers' },
-      model: { type: 'string' },
-      revision: { type: 'string' },
-      dtype: { type: 'string' },
-      'native-dims': { type: 'string' },
       dims: { type: 'string' },
-      quantization: { type: 'string', default: 'int8' },
       'shard-by': { type: 'string', default: 'section' },
       'max-shard-items': { type: 'string' },
       'cache-dir': { type: 'string', default: '.hunch-cache' },
       'no-cache': { type: 'boolean', default: false },
-      quiet: { type: 'boolean', default: false },
     },
   });
   if (!values.source?.length) throw new Error('build needs at least one --source');
-  const quantization = values.quantization as Quantization;
-  if (quantization !== 'int8' && quantization !== 'float32') {
-    throw new Error(`--quantization is int8 or float32, not ${quantization}`);
-  }
   const shardBy = values['shard-by'];
   if (shardBy !== 'section' && shardBy !== 'none') {
     throw new Error(`--shard-by is section or none, not ${shardBy}`);
   }
-  const log = values.quiet ? () => {} : (message: string) => console.error(message);
+  const log = logger(values.quiet);
 
   const items: CatalogItem[] = [];
   for (const source of values.source) {
@@ -140,12 +139,7 @@ async function buildCommand(argv: string[]): Promise<void> {
     items.push(...loaded);
   }
 
-  const provider = await resolveProvider(values.provider, {
-    model: values.model,
-    revision: values.revision,
-    dtype: values.dtype,
-    nativeDims: int(values['native-dims'], '--native-dims'),
-  });
+  const provider = await resolveProvider(values.provider, providerOverrides(values));
   try {
     const started = performance.now();
     const result = await build({
@@ -153,7 +147,6 @@ async function buildCommand(argv: string[]): Promise<void> {
       outDir: values.out,
       provider,
       dims: int(values.dims, '--dims'),
-      quantization,
       shardBy,
       maxShardItems: int(values['max-shard-items'], '--max-shard-items'),
       cacheDir: values['no-cache'] ? false : values['cache-dir'],
@@ -194,15 +187,10 @@ async function resolveProvider(
 async function inspectCommand(argv: string[]): Promise<void> {
   const { positionals } = parseArgs({ args: argv, allowPositionals: true, strict: true });
   const target = positionals[0] ?? 'hunch/manifest.json';
-  let text: string;
-  if (/^https?:\/\//.test(target)) {
-    const response = await fetch(target);
-    if (!response.ok) throw new Error(`${target} returned ${response.status}`);
-    text = await response.text();
-  } else {
-    text = await readFile(target, 'utf8');
-  }
-  const manifest: unknown = JSON.parse(text);
+  const raw = /^https?:\/\//.test(target)
+    ? await fetchText(target)
+    : await readFile(target, 'utf8');
+  const manifest: unknown = JSON.parse(raw);
   assertManifest(manifest);
   console.log(`version     ${manifest.version} (${manifest.generatedAt})`);
   console.log(`model       ${manifest.model.id}@${manifest.model.revision}`);
@@ -223,15 +211,7 @@ async function embedCommand(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
     strict: true,
-    options: {
-      input: { type: 'string' },
-      provider: { type: 'string', default: 'transformers' },
-      model: { type: 'string' },
-      revision: { type: 'string' },
-      dtype: { type: 'string' },
-      'native-dims': { type: 'string' },
-      quiet: { type: 'boolean', default: false },
-    },
+    options: { ...PROVIDER_OPTIONS, input: { type: 'string' } },
   });
   let raw: string;
   if (values.input && values.input !== '-') {
@@ -240,19 +220,13 @@ async function embedCommand(argv: string[]): Promise<void> {
     if (!values.input && process.stdin.isTTY) {
       throw new Error('embed reads JSON from stdin or --input <file>');
     }
-    raw = await readStdin();
+    raw = await readStreamText(process.stdin);
   }
-  const log = values.quiet ? () => {} : (message: string) => console.error(message);
   const vectors = await embedJson(raw, {
     provider: values.provider,
-    overrides: {
-      model: values.model,
-      revision: values.revision,
-      dtype: values.dtype,
-      nativeDims: int(values['native-dims'], '--native-dims'),
-    },
+    overrides: providerOverrides(values),
     resolveProvider,
-    log,
+    log: logger(values.quiet),
   });
   console.log(JSON.stringify(vectors));
 }
@@ -262,22 +236,16 @@ async function wpSyncCommand(argv: string[]): Promise<void> {
     args: argv,
     strict: true,
     options: {
+      ...PROVIDER_OPTIONS,
       site: { type: 'string' },
       post: { type: 'string', multiple: true },
       user: { type: 'string' },
       'batch-size': { type: 'string' },
       'no-regenerate': { type: 'boolean', default: false },
-      provider: { type: 'string', default: 'transformers' },
-      model: { type: 'string' },
-      revision: { type: 'string' },
-      dtype: { type: 'string' },
-      'native-dims': { type: 'string' },
-      quiet: { type: 'boolean', default: false },
     },
   });
   if (!values.site) throw new Error('wp-sync needs --site <url>');
   const postIds = (values.post ?? []).map((id) => int(id, '--post')!);
-  const log = values.quiet ? () => {} : (message: string) => console.error(message);
   await syncWordPress({
     site: values.site,
     user: values.user ?? process.env.HUNCH_WP_USER ?? '',
@@ -286,23 +254,28 @@ async function wpSyncCommand(argv: string[]): Promise<void> {
     batchSize: int(values['batch-size'], '--batch-size') ?? 8,
     regenerate: !values['no-regenerate'],
     provider: values.provider,
-    overrides: {
-      model: values.model,
-      revision: values.revision,
-      dtype: values.dtype,
-      nativeDims: int(values['native-dims'], '--native-dims'),
-    },
+    overrides: providerOverrides(values),
     resolveProvider,
-    log,
+    log: logger(values.quiet),
   });
 }
 
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
-  }
-  return Buffer.concat(chunks).toString('utf8');
+function logger(quiet: boolean): (message: string) => void {
+  return quiet ? () => {} : (message) => console.error(message);
+}
+
+function providerOverrides(values: {
+  model?: string;
+  revision?: string;
+  dtype?: string;
+  'native-dims'?: string;
+}) {
+  return {
+    model: values.model,
+    revision: values.revision,
+    dtype: values.dtype,
+    nativeDims: int(values['native-dims'], '--native-dims'),
+  };
 }
 
 function int(value: string | undefined, flag: string): number | undefined {

@@ -161,7 +161,6 @@ test('splits large sections and checks its input', async () => {
     provider: countingProvider(),
     cacheDir: false,
     maxShardItems: 2,
-    quantization: 'float32',
   });
   // Spread over buckets of at most two items, each named by its bucket.
   assert.equal(

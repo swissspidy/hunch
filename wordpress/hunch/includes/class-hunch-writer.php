@@ -25,7 +25,6 @@ final class Hunch_Writer {
 	 *     @type string   $dir             Directory for `manifest.json` and `shards/`.
 	 *     @type array    $model           The model info, published as is.
 	 *     @type int      $dims            Published dimensions.
-	 *     @type string   $quantization    `int8` (default) or `float32`.
 	 *     @type string   $shard_by        `section` (default) or `none`.
 	 *     @type int      $max_shard_items Most items in a shard (default 2000); see buckets().
 	 *     @type string   $now             ISO 8601 build time, kept when nothing changed.
@@ -36,15 +35,14 @@ final class Hunch_Writer {
 	 * @throws RuntimeException         When a file cannot be written.
 	 */
 	public static function write( array $args ) {
-		$items        = array_values( $args['items'] );
-		$rows         = array_values( $args['rows'] );
-		$dir          = rtrim( $args['dir'], '/\\' );
-		$model        = $args['model'];
-		$dims         = (int) $args['dims'];
-		$quantization = isset( $args['quantization'] ) ? $args['quantization'] : 'int8';
-		$by_section   = ! isset( $args['shard_by'] ) || 'none' !== $args['shard_by'];
-		$max_items    = isset( $args['max_shard_items'] ) ? (int) $args['max_shard_items'] : 2000;
-		$now          = isset( $args['now'] ) ? $args['now'] : Hunch_Format::iso_time( time() );
+		$items      = array_values( $args['items'] );
+		$rows       = array_values( $args['rows'] );
+		$dir        = rtrim( $args['dir'], '/\\' );
+		$model      = $args['model'];
+		$dims       = (int) $args['dims'];
+		$by_section = ! isset( $args['shard_by'] ) || 'none' !== $args['shard_by'];
+		$max_items  = isset( $args['max_shard_items'] ) ? (int) $args['max_shard_items'] : 2000;
+		$now        = isset( $args['now'] ) ? $args['now'] : Hunch_Format::iso_time( time() );
 		if ( count( $items ) === 0 ) {
 			throw new LengthException( 'Hunch: the catalog is empty' );
 		}
@@ -101,7 +99,7 @@ final class Hunch_Writer {
 					$shard_items[] = self::published( $items[ $i ], $priors[ $i ] );
 					$shard_rows[]  = $rows[ $i ];
 				}
-				$bytes  = Hunch_Shard::encode( $space, $shard_items, $shard_rows, $dims, $quantization );
+				$bytes  = Hunch_Shard::encode( $space, $shard_items, $shard_rows, $dims );
 				$sha256 = hash( 'sha256', $bytes );
 				$base   = null === $section ? 'all' : Hunch_Format::slug( $section );
 				if ( null !== $bucket['bucket'] ) {
@@ -131,7 +129,7 @@ final class Hunch_Writer {
 				Hunch_Format::json(
 					array(
 						'space'        => $space,
-						'quantization' => $quantization,
+						'quantization' => 'int8',
 						'shards'       => array_column( $shards, 'sha256' ),
 					)
 				)
@@ -140,17 +138,9 @@ final class Hunch_Writer {
 			16
 		);
 		$sections      = array();
-		if ( $by_section ) {
-			foreach ( $groups as $group ) {
-				if ( null !== $group['section'] ) {
-					$sections[] = $group['section'];
-				}
-			}
-		} else {
-			foreach ( $items as $item ) {
-				if ( isset( $item['section'] ) && '' !== $item['section'] && ! in_array( (string) $item['section'], $sections, true ) ) {
-					$sections[] = (string) $item['section'];
-				}
+		foreach ( $items as $item ) {
+			if ( isset( $item['section'] ) && '' !== $item['section'] && ! in_array( (string) $item['section'], $sections, true ) ) {
+				$sections[] = (string) $item['section'];
 			}
 		}
 		$manifest = array(
@@ -161,7 +151,7 @@ final class Hunch_Writer {
 			'space'         => $space,
 			'model'         => $model,
 			'dims'          => $dims,
-			'quantization'  => $quantization,
+			'quantization'  => 'int8',
 			'count'         => count( $items ),
 			'sections'      => $sections,
 			'shards'        => $shards,

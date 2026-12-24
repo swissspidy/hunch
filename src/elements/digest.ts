@@ -1,5 +1,5 @@
 import type { Hunch, Recommendation } from '../client/index.ts';
-import { summarize } from '../digest/summarize.ts';
+import { summarize } from '../digest/index.ts';
 import { emit, listAttr, numAttr, SlotsElement } from './slots.ts';
 
 /**

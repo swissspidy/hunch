@@ -5,9 +5,8 @@
  */
 
 import { XMLParser } from 'fast-xml-parser';
-import { decodeEntities, htmlToText } from '../text.ts';
+import { compact, decodeEntities, htmlToText, isoDate } from '../text.ts';
 import type { CatalogItem } from '../types.ts';
-import { compact, isoDate } from './feed.ts';
 
 type Node = Record<string, unknown>;
 

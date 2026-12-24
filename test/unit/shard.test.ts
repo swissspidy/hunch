@@ -17,18 +17,8 @@ const items = [
 ];
 const vectors = [normalize([3, -4, 0, 1, 2]), normalize([0.1, 0.2, -0.3, 0.4, -0.5])];
 
-test('float32 shards round-trip exactly', () => {
-  const shard = decodeShard(copy(encodeShard({ space: 's', items }, vectors, 5, 'float32')));
-  assert.equal(shard.space, 's');
-  assert.equal(shard.dims, 5);
-  assert.equal(shard.quantization, 'float32');
-  assert.deepEqual(shard.items, items);
-  assert.deepEqual([...shard.vectors.subarray(0, 5)], [...vectors[0]!]);
-  assert.ok(Math.abs(shard.invNorms[0]! - 1) < 1e-6);
-});
-
 test('int8 shards keep cosine similarity within 1%', () => {
-  const shard = decodeShard(copy(encodeShard({ space: 's', items }, vectors, 5, 'int8')));
+  const shard = decodeShard(copy(encodeShard({ space: 's', items }, vectors, 5)));
   assert.equal(shard.quantization, 'int8');
   for (let i = 0; i < 2; i++) {
     let dot = 0;
@@ -41,7 +31,7 @@ test('int8 shards keep cosine similarity within 1%', () => {
 });
 
 test('the columns are read as written, the metadata only on demand', () => {
-  const shard = decodeShard(copy(encodeShard({ space: 's', items }, vectors, 5, 'int8')));
+  const shard = decodeShard(copy(encodeShard({ space: 's', items }, vectors, 5)));
   assert.equal(shard.version, 1);
   assert.equal(shard.count, 2);
   assert.deepEqual(shard.ids, ['a', 'b']);
@@ -60,31 +50,28 @@ test('the columns are read as written, the metadata only on demand', () => {
 
 test('the columns and vectors are aligned whatever the header length', () => {
   for (const id of ['', 'x', 'xy', 'xyz', 'é', 'abcdefg']) {
-    for (const quantization of ['int8', 'float32'] as const) {
-      const bytes = encodeShard(
-        { space: 's', items: [{ id, url: '/', title: 'T', prior: 1 }] },
-        [vectors[0]!],
-        5,
-        quantization,
-      );
-      const buffer = copy(bytes);
-      const view = new DataView(buffer);
-      const columns = Math.ceil((24 + view.getUint32(16, true)) / 8) * 8;
-      assert.equal(view.getFloat64(columns, true), 1, `${id}: the prior opens the columns`);
-      const shard = decodeShard(buffer);
-      assert.equal(shard.vectors.byteOffset % 4, 0);
-      assert.deepEqual(shard.item(0), { id, url: '/', title: 'T', prior: 1 });
-    }
+    const bytes = encodeShard(
+      { space: 's', items: [{ id, url: '/', title: 'T', prior: 1 }] },
+      [vectors[0]!],
+      5,
+    );
+    const buffer = copy(bytes);
+    const view = new DataView(buffer);
+    const columns = Math.ceil((24 + view.getUint32(16, true)) / 8) * 8;
+    assert.equal(view.getFloat64(columns, true), 1, `${id}: the prior opens the columns`);
+    const shard = decodeShard(buffer);
+    assert.equal(shard.vectors.byteOffset % 4, 0);
+    assert.deepEqual(shard.item(0), { id, url: '/', title: 'T', prior: 1 });
   }
 });
 
 test('bad input is rejected', () => {
   assert.throws(() => decodeShard(new ArrayBuffer(4)), /truncated/);
   assert.throws(() => decodeShard(new ArrayBuffer(64)), /magic/);
-  const bytes = encodeShard({ space: 's', items }, vectors, 5, 'int8');
+  const bytes = encodeShard({ space: 's', items }, vectors, 5);
   assert.throws(() => decodeShard(copy(bytes.subarray(0, bytes.length - 1))), /truncated/);
   assert.throws(
-    () => encodeShard({ space: 's', items }, [vectors[0]!], 5, 'int8'),
+    () => encodeShard({ space: 's', items }, [vectors[0]!], 5),
     /2 items but 1 vectors/,
   );
   for (const header of ['null', '{}', '{"space":"s","ids":[]}', '{"space":"s","sections":[]}']) {
@@ -95,7 +82,7 @@ test('bad input is rejected', () => {
     /lists 1 items, not 0/,
   );
   // Metadata lengths that don't add up, or a section the header doesn't list.
-  const good = encodeShard({ space: 's', items }, vectors, 5, 'int8');
+  const good = encodeShard({ space: 's', items }, vectors, 5);
   const view = new DataView(good.buffer);
   const lengths = Math.ceil((24 + view.getUint32(16, true)) / 8) * 8 + 16 * 2;
   const broken = good.slice();
@@ -141,7 +128,6 @@ test('a shard holds up to 65,535 sections (0xffff means none)', () => {
       },
       Array.from({ length: sections + 1 }, () => Float32Array.of(1)),
       1,
-      'int8',
     );
   const decoded = decodeShard(copy(shard(0xffff)));
   assert.equal(decoded.sections.length, 0xffff);

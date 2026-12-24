@@ -27,8 +27,17 @@
  * your own analytics, without any profile.
  */
 
-import { Hunch, type Recommendation } from '../client/index.ts';
-import type { HunchConfig } from './config.ts';
+import { Hunch, type HunchOptions, type Recommendation } from '../client/index.ts';
+
+/**
+ * `window.HunchConfig`: options an inline script sets before the components load. They are
+ * applied (`Hunch.configure()`) when the components are registered, and `manifest` is the
+ * manifest of components that have no `manifest` attribute.
+ */
+export interface HunchConfig extends Omit<HunchOptions, 'manifest'> {
+  /** URL of the manifest for components without a `manifest` attribute. */
+  manifest?: string;
+}
 
 // HTMLElement does not exist during server rendering; the classes are then never defined.
 export const Base: typeof HTMLElement = globalThis.HTMLElement ?? (class {} as typeof HTMLElement);
