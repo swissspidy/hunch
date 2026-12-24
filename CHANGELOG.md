@@ -1,5 +1,11 @@
 # @swissspidy/hunch
 
+## 0.3.0
+
+### Minor Changes
+
+- [#57](https://github.com/swissspidy/hunch/pull/57) [`1df40bf`](https://github.com/swissspidy/hunch/commit/1df40bfd06ba388bb94f7880461d7717303a705f) Thanks [@swissspidy](https://github.com/swissspidy)! - Simplify the runtime and toolchain by dropping the WebAssembly SIMD kernel, sliced generator ranking, 100k benchmarks, and `float32` shard quantization (keeping `int8`-only format v1 shards), reducing the gzipped client bundle by ~20% (`9.13 KB → 7.30 KB`) and cleaning up duplicated code across the core client, Node CLI/build, and WordPress plugin.
+
 ## 0.2.0
 
 ### Minor Changes
