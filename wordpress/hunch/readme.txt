@@ -18,7 +18,7 @@ How it works:
 
 1. **Embedding happens in a background worker in your browser, in wp-admin.** When you publish, schedule or update a post in the block editor, a Web Worker in your browser turns it into a vector with EmbeddingGemma, an open embedding model, without freezing the editor. Your server runs no model and needs no Node.js. The post's text goes from your site to your browser and nowhere else. The vector (about 3 KB) is stored with the post.
 2. **Your site publishes the vectors as static files** in `wp-content/uploads/hunch/`: a small `manifest.json` and one shard per category. They are rewritten shortly after a post is published, updated or trashed.
-3. **On your pages**, the plugin renders normal lists of your own posts: the newest posts in the same category after each post, and the newest posts in the "For you" and "Since your last visit" blocks. In the visitor's browser, Hunch's script (12 KB, gzipped) re-ranks them in idle time, slot for slot. Nothing moves on the page.
+3. **On your pages**, the plugin renders normal lists of your own posts: the newest posts in the same category after each post, and the newest posts in the "For you" and "Since your last visit" blocks. In the visitor's browser, Hunch's script (10 KB, gzipped) re-ranks them in idle time, slot for slot. Nothing moves on the page.
 
 The vectors are the same as those the Hunch command-line tool (`npx @swissspidy/hunch build`) makes from your RSS feed with the same model, so you can switch between the two.
 
@@ -89,7 +89,7 @@ Hunch's script, `manifest.json` and the shards it needs, all from your site. Abo
 
 = What happens if I change the model, dimensions or categories? =
 
-Changing the dimensions, quantization or sections rewrites the files from the stored vectors, with no new embedding. A new plugin version with another model, or switching **Model weights** between q8 and q4, needs a new **Build index**: until it finishes, the lists show your newest posts. Visitors' histories survive both: they are kept as post ids, and the profile is recomputed from the new vectors.
+Changing the dimensions or sections rewrites the files from the stored vectors, with no new embedding. A new plugin version with another model, or switching **Model weights** between q8 and q4, needs a new **Build index**: until it finishes, the lists show your newest posts. Visitors' histories survive both: they are kept as post ids, and the profile is recomputed from the new vectors.
 
 = What is stored on the visitor's device? =
 

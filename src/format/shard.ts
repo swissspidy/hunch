@@ -6,7 +6,7 @@
  *   offset  size          field
  *   0       4             magic "HNCH"
  *   4       1             format version (1)
- *   5       1             quantization: 1 = int8, 2 = float32
+ *   5       1             quantization: 1 = int8
  *   6       2             reserved (0)
  *   8       4             dims
  *   12      4             count n
@@ -19,13 +19,9 @@
  *   ...     4n            length of each item's metadata in bytes, uint32
  *   ...     2n            section: index into the header's `sections`, uint16 (0xffff: none)
  *   ...     0-3           zero padding to a multiple of 4
- *   ...                   n * dims vector components, row-major: int8, or float32
+ *   ...     n * dims      vector components, row-major int8
  *   ...     M             metadata: per item, UTF-8 JSON of its other published fields
  *                         ({ url, title, tags?, date?, image?, … })
- *
- * The columns are what a client reads for every item; the metadata only for items it returns,
- * so it is decoded one item at a time, on demand. Norms aren't stored: a reader computes them
- * from the rows as cheaply as it would download them.
  *
  * Vectors are L2-normalized before quantization. int8 rows are `round(v / max|v| * 127)`; the
  * scale is not stored because every comparison renormalizes (cosine is scale-free).
@@ -36,9 +32,8 @@ import type { Quantization, ShardItem } from './manifest.ts';
 const MAGIC = 0x48434e48; // "HNCH" read as little-endian u32
 /** The shard format version this release writes. */
 export const SHARD_FORMAT_VERSION = 1;
+const QUANT_INT8 = 1;
 const NO_SECTION = 0xffff;
-
-const QUANT_CODES: Record<Quantization, number> = { int8: 1, float32: 2 };
 
 /** What `encodeShard` writes: the embedding space and the items, in row order. */
 export interface ShardHeader {
@@ -70,8 +65,8 @@ export interface DecodedShard {
   sections: string[];
   /** Each item's index in `sections` (-1: no section). */
   section: Int32Array;
-  /** Row-major vector components (`count * dims`), a view on the buffer. */
-  vectors: Int8Array | Float32Array;
+  /** Row-major int8 vector components (`count * dims`), a view on the buffer. */
+  vectors: Int8Array;
   /** 1 / L2 norm of each stored row, so `dot(q, row) * invNorm[i]` is the cosine for a unit `q`. */
   invNorms: Float32Array;
   /** Item `i`'s published metadata, decoded on demand. */
@@ -80,12 +75,11 @@ export interface DecodedShard {
   readonly items: ShardItem[];
 }
 
-/** Encodes unit vectors (one per item, `dims` long) into a shard file. */
+/** Encodes unit vectors (one per item, `dims` long) into an int8 shard file. */
 export function encodeShard(
   header: ShardHeader,
   vectors: readonly Float32Array[],
   dims: number,
-  quantization: Quantization,
 ): Uint8Array<ArrayBuffer> {
   const { items } = header;
   const n = items.length;
@@ -103,18 +97,17 @@ export function encodeShard(
     }
     metadata.push(encoder.encode(JSON.stringify(rest)));
   }
-  // 0xffff means no section: at most 65,535 sections.
   if (sections.length > NO_SECTION) throw new RangeError('encodeShard: too many sections');
   const json = encoder.encode(
     JSON.stringify({ space: header.space, sections, ids: items.map((item) => item.id) }),
   );
   const metaLength = metadata.reduce((sum, m) => sum + m.length, 0);
-  const layout = layoutOf(json.length, n, dims, quantization);
+  const layout = layoutOf(json.length, n, dims);
   const out = new Uint8Array(layout.metadata + metaLength);
   const view = new DataView(out.buffer);
   view.setUint32(0, MAGIC, true);
   view.setUint8(4, SHARD_FORMAT_VERSION);
-  view.setUint8(5, QUANT_CODES[quantization]);
+  view.setUint8(5, QUANT_INT8);
   view.setUint32(8, dims, true);
   view.setUint32(12, n, true);
   view.setUint32(16, json.length, true);
@@ -135,14 +128,10 @@ export function encodeShard(
     offset += metadata[i]!.length;
   });
 
-  const rows =
-    quantization === 'int8'
-      ? new Int8Array(out.buffer, layout.vectors, n * dims)
-      : new Float32Array(out.buffer, layout.vectors, n * dims);
+  const rows = new Int8Array(out.buffer, layout.vectors, n * dims);
   vectors.forEach((v, i) => {
     if (v.length !== dims) throw new RangeError(`encodeShard: vector ${i} has ${v.length} dims`);
-    if (quantization === 'int8') quantizeInt8(v, dims, rows as Int8Array, i * dims);
-    else rows.set(v, i * dims);
+    quantizeInt8(v, dims, rows, i * dims);
   });
   return out;
 }
@@ -167,13 +156,11 @@ export function decodeShard(buffer: ArrayBuffer): DecodedShard {
     fail(`format version ${version} is not supported`);
   }
   const code = view.getUint8(5);
-  const quantization =
-    (['int8', 'float32'] as const)[code - 1] ?? fail(`unknown quantization ${code}`);
+  if (code !== QUANT_INT8) fail(`unknown quantization ${code}`);
   const dims = u32(8);
   const count = u32(12);
   const headerLength = u32(16);
   truncated(24 + headerLength);
-  // A header that isn't an object reads as an empty one, and fails the checks below.
   const header = (JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 24, headerLength))) ??
     {}) as { space?: unknown; sections?: string[]; ids?: string[] };
   const { space, sections, ids } = header;
@@ -181,14 +168,10 @@ export function decodeShard(buffer: ArrayBuffer): DecodedShard {
     fail('the header needs a space, sections and ids');
   }
   if (ids!.length !== count) fail(`header lists ${ids!.length} items, not ${count}`);
-  const layout = layoutOf(headerLength, count, dims, quantization);
+  const layout = layoutOf(headerLength, count, dims);
   const metaLength = u32(20);
   truncated(layout.metadata + metaLength);
-  const vectors =
-    code === 1
-      ? new Int8Array(buffer, layout.vectors, count * dims)
-      : new Float32Array(buffer, layout.vectors, count * dims);
-  // Copies, so the closures below don't keep the buffer (and its vectors) alive.
+  const vectors = new Int8Array(buffer, layout.vectors, count * dims);
   const column = <T>(make: new (b: ArrayBuffer) => T, at: number, bytes: number) =>
     new make(buffer.slice(at, at + bytes));
   const prior = column(Float64Array, layout.prior, 8 * count);
@@ -206,7 +189,7 @@ export function decodeShard(buffer: ArrayBuffer): DecodedShard {
     version,
     space: space as string,
     dims,
-    quantization,
+    quantization: 'int8',
     count,
     vectors,
     invNorms: norms(vectors, count, dims),
@@ -222,10 +205,6 @@ export function decodeShard(buffer: ArrayBuffer): DecodedShard {
   };
 }
 
-/**
- * Item `i`'s published metadata, decoded from the metadata bytes. A function of its own, so the
- * closure holds what it reads, not `decodeShard`'s scope (and with it the shard's buffer).
- */
 function metadataReader(
   ids: string[],
   sections: string[],
@@ -246,19 +225,17 @@ function metadataReader(
   };
 }
 
-/** Byte offsets of a shard's parts. */
-function layoutOf(headerLength: number, n: number, dims: number, quantization: Quantization) {
+function layoutOf(headerLength: number, n: number, dims: number) {
   const prior = align(24 + headerLength, 8);
   const time = prior + 8 * n;
   const lengths = time + 8 * n;
   const section = lengths + 4 * n;
   const vectors = align(section + 2 * n, 4);
-  const metadata = vectors + n * dims * (quantization === 'int8' ? 1 : 4);
+  const metadata = vectors + n * dims;
   return { prior, time, lengths, section, vectors, metadata };
 }
 
-/** 1 / L2 norm of each row, summed in float64 (0 for a zero row). */
-function norms(vectors: Int8Array | Float32Array, count: number, dims: number): Float32Array {
+function norms(vectors: Int8Array, count: number, dims: number): Float32Array {
   const out = new Float32Array(count);
   for (let i = 0; i < count; i++) {
     let sum = 0;

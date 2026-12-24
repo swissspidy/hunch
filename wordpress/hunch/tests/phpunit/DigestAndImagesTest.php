@@ -8,115 +8,23 @@
  * @package Hunch
  */
 
-use PHPUnit\Framework\TestCase;
-
 /**
  * @runClassInSeparateProcess
  * @preserveGlobalState disabled
  */
-final class DigestAndImagesTest extends TestCase {
+final class DigestAndImagesTest extends Hunch_Catalog_Test_Case {
 
-	/** @var string */
-	private $uploads_dir = '';
+	protected $extra_stubs = array(
+		'class-wp-block-stub.php',
+	);
 
-	protected function setUp(): void {
-		$this->uploads_dir = sys_get_temp_dir() . '/hunch-digest-test-' . bin2hex( random_bytes( 6 ) );
-		mkdir( $this->uploads_dir, 0755, true );
-		$this->bootstrap_stubs();
-	}
+	protected $includes = array(
+		'class-hunch-front.php',
+	);
 
-	protected function tearDown(): void {
-		$this->remove_dir( $this->uploads_dir );
-	}
-
-	private function bootstrap_stubs() {
-		if ( ! defined( 'ABSPATH' ) ) {
-			define( 'ABSPATH', dirname( __DIR__, 2 ) . '/' );
-		}
-		if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
-			define( 'MINUTE_IN_SECONDS', 60 );
-		}
-		if ( ! defined( 'HOUR_IN_SECONDS' ) ) {
-			define( 'HOUR_IN_SECONDS', 3600 );
-		}
-
-		$tests_dir = dirname( __DIR__ );
-		require_once $tests_dir . '/class-wp-block-stub.php';
-		require_once $tests_dir . '/class-wp-error-stub.php';
-		require_once $tests_dir . '/class-wp-post-stub.php';
-		require_once $tests_dir . '/class-wp-query-stub.php';
-		require_once $tests_dir . '/class-wpdb-stub.php';
-		require_once $tests_dir . '/wp-catalog-stubs.php';
-
-		$includes = dirname( $tests_dir ) . '/includes';
-		require_once $includes . '/class-hunch-settings.php';
-		require_once $includes . '/class-hunch-catalog.php';
-		require_once $includes . '/class-hunch-front.php';
-
-		$GLOBALS['hunch_catalog_test'] = array(
-			'options'         => array(),
-			'transients'      => array(),
-			'posts'           => array(),
-			'meta'            => array(),
-			'queries'         => array(),
-			'cron'            => array(),
-			'cron_clears'     => 0,
-			'runtime_flushes' => 0,
-			'actions'         => array(),
-			'filters'         => array(),
-			'caps'            => array(),
-			'screen'          => null,
-			'current_post'    => null,
-			'styles'          => array(),
-			'scripts'         => array(),
-			'thumbnails'      => array(),
-			'bloginfo'        => array( 'name' => 'My Tech Blog' ),
-			'uploads_dir'     => $this->uploads_dir,
-		);
-		$GLOBALS['wpdb']               = new Hunch_Test_WPDB(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- isolated test stub.
-	}
-
-	private function add_post( $id, array $props = array() ) {
-		$post = new WP_Post(
-			array_merge(
-				array(
-					'ID'           => $id,
-					'post_type'    => 'post',
-					'post_status'  => 'publish',
-					'post_title'   => 'Post ' . $id,
-					'post_content' => 'Body ' . $id,
-					'guid'         => 'https://example.com/?p=' . $id,
-				),
-				$props
-			)
-		);
-		$GLOBALS['hunch_catalog_test']['posts'][ $id ] = $post;
-		return $post;
-	}
-
-	private function store_vector( WP_Post $post, $seed = 1.0 ) {
-		$values    = array_fill( 0, 768, 0.0 );
-		$values[0] = (float) $seed;
-		$values[1] = 0.5;
-		$bytes     = pack( 'g*', ...$values );
-		$input     = Hunch_Catalog::input( $post );
-		Hunch_Catalog::store( $post, $input['hash'], $bytes );
-	}
-
-	private function remove_dir( $dir ) {
-		if ( ! is_dir( $dir ) ) {
-			return;
-		}
-		foreach ( array_diff( scandir( $dir ), array( '.', '..' ) ) as $entry ) {
-			$path = $dir . '/' . $entry;
-			if ( is_dir( $path ) ) {
-				$this->remove_dir( $path );
-			} else {
-				unlink( $path );
-			}
-		}
-		rmdir( $dir );
-	}
+	protected $state_overrides = array(
+		'bloginfo' => array( 'name' => 'My Tech Blog' ),
+	);
 
 	public function test_digest_block_renders_hunch_digest_with_defaults_and_enqueues_assets() {
 		$post1 = $this->add_post( 1, array( 'post_title' => 'First Post' ) );

@@ -15,7 +15,6 @@ import { readFileSync, statSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AstroConfig, AstroIntegration, AstroIntegrationLogger } from 'astro';
-import type { Quantization } from '../format/manifest.ts';
 import { build } from '../node/build.ts';
 import { hashProvider } from '../node/providers/hash.ts';
 import { transformersProvider, type TransformersOptions } from '../node/providers/transformers.ts';
@@ -75,8 +74,6 @@ export interface HunchAstroOptions {
   cacheDir?: string | false;
   /** Published dimensions, at most the model's (default 256, or the model's if smaller). */
   dims?: number;
-  /** How the shards store vector components (default `int8`). */
-  quantization?: Quantization;
   /** One shard per section (default), or a single shard. */
   shardBy?: 'section' | 'none';
   /** Split shards larger than this (default 2000 items). */
@@ -155,7 +152,6 @@ export default function hunch(options: HunchAstroOptions = {}): AstroIntegration
             outDir: fileURLToPath(outDir(dir, out)),
             provider,
             dims: options.dims,
-            quantization: options.quantization,
             shardBy: options.shardBy,
             maxShardItems: options.maxShardItems,
             maxTextChars: options.maxTextChars,

@@ -6,103 +6,20 @@
  * @package Hunch
  */
 
-use PHPUnit\Framework\TestCase;
-
 /**
  * @runClassInSeparateProcess
  * @preserveGlobalState disabled
  */
-final class FrontTest extends TestCase {
+final class FrontTest extends Hunch_Catalog_Test_Case {
 
-	/** @var string */
-	private $uploads_dir = '';
+	protected $extra_stubs = array(
+		'class-wp-block-stub.php',
+		'class-wp-block-supports-stub.php',
+	);
 
-	protected function setUp(): void {
-		$this->uploads_dir = sys_get_temp_dir() . '/hunch-front-test-' . bin2hex( random_bytes( 6 ) );
-		mkdir( $this->uploads_dir, 0755, true );
-
-		if ( ! defined( 'ABSPATH' ) ) {
-			define( 'ABSPATH', dirname( __DIR__, 2 ) . '/' );
-		}
-		if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
-			define( 'MINUTE_IN_SECONDS', 60 );
-		}
-		if ( ! defined( 'HUNCH_DIR' ) ) {
-			define( 'HUNCH_DIR', dirname( __DIR__, 2 ) );
-		}
-		if ( ! defined( 'HUNCH_FILE' ) ) {
-			define( 'HUNCH_FILE', HUNCH_DIR . '/hunch.php' );
-		}
-		if ( ! defined( 'HUNCH_VERSION' ) ) {
-			define( 'HUNCH_VERSION', '0.1.0' );
-		}
-
-		$tests_dir = dirname( __DIR__ );
-		require_once $tests_dir . '/class-wp-error-stub.php';
-		require_once $tests_dir . '/class-wp-post-stub.php';
-		require_once $tests_dir . '/class-wp-query-stub.php';
-		require_once $tests_dir . '/class-wp-block-stub.php';
-		require_once $tests_dir . '/class-wp-block-supports-stub.php';
-		require_once $tests_dir . '/class-wpdb-stub.php';
-		require_once $tests_dir . '/wp-catalog-stubs.php';
-
-		$includes = dirname( $tests_dir ) . '/includes';
-		require_once $includes . '/class-hunch-settings.php';
-		require_once $includes . '/class-hunch-catalog.php';
-		require_once $includes . '/class-hunch-front.php';
-
-		$GLOBALS['hunch_catalog_test'] = array(
-			'options'             => array(),
-			'transients'          => array(),
-			'posts'               => array(),
-			'meta'                => array(),
-			'queries'             => array(),
-			'get_posts_args'      => array(),
-			'categories'          => array(),
-			'filters'             => array(),
-			'cron'                => array(),
-			'cron_clears'         => 0,
-			'runtime_flushes'     => 0,
-			'actions'             => array(),
-			'caps'                => array(),
-			'screen'              => null,
-			'current_post'        => null,
-			'is_singular'         => true,
-			'styles'              => array(),
-			'scripts'             => array(),
-			'registered_scripts'  => array(),
-			'registered_styles'   => array(),
-			'inline_scripts'      => array(),
-			'script_translations' => array(),
-			'block_collections'   => array(),
-			'registered_blocks'   => array(),
-			'block_events'        => array(),
-			'uploads_dir'         => $this->uploads_dir,
-		);
-		$GLOBALS['wpdb']               = new Hunch_Test_WPDB(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- isolated test stub.
-	}
-
-	protected function tearDown(): void {
-		@rmdir( $this->uploads_dir );
-	}
-
-	private function add_post( $id, array $props = array() ) {
-		$post = new WP_Post(
-			array_merge(
-				array(
-					'ID'           => $id,
-					'post_type'    => 'post',
-					'post_status'  => 'publish',
-					'post_title'   => 'Post ' . $id,
-					'post_content' => 'Body ' . $id,
-					'guid'         => 'https://example.com/?p=' . $id,
-				),
-				$props
-			)
-		);
-		$GLOBALS['hunch_catalog_test']['posts'][ $id ] = $post;
-		return $post;
-	}
+	protected $includes = array(
+		'class-hunch-front.php',
+	);
 
 	public function test_consent_js_covers_all_six_modes() {
 		update_option( Hunch_Settings::OPTION, array( 'consent' => 'always' ) );

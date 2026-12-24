@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { Hunch, MemoryStore } from '../../src/client/index.ts';
 import { nextVisit } from '../../src/client/signals.ts';
-import { canSummarize, summarize } from '../../src/digest/summarize.ts';
+import { canSummarize, summarize } from '../../src/digest/index.ts';
 import { build } from '../../src/node/build.ts';
 import { hashProvider } from '../../src/node/providers/hash.ts';
 import type { CatalogItem } from '../../src/node/types.ts';

@@ -88,38 +88,6 @@ for (const [name, options] of [
   });
 }
 
-test(`the WebAssembly SIMD kernel runs in ${BROWSER}, with the JavaScript one's results`, async () => {
-  const { page, close } = await open('/items/cold-brew.html');
-  await ready(page);
-  const result = await page.evaluate(async () => {
-    const { Hunch } = window as unknown as {
-      Hunch: {
-        load(o: object): Promise<{
-          kernel: string;
-          related(id: string, o: object): Promise<{ id: string; score: number }[]>;
-        }>;
-      };
-    };
-    const manifest = document.body.dataset.manifest!;
-    const [wasm, js] = await Promise.all([
-      Hunch.load({ manifest }),
-      Hunch.load({ manifest, kernel: 'js' }),
-    ]);
-    return {
-      kinds: [wasm.kernel, js.kernel],
-      a: await wasm.related('cold-brew', { n: 8 }),
-      b: await js.related('cold-brew', { n: 8 }),
-    };
-  });
-  assert.deepEqual(result.kinds, ['wasm', 'js']);
-  assert.deepEqual(
-    result.a.map((r) => r.id),
-    result.b.map((r) => r.id),
-  );
-  result.a.forEach((r, i) => assert.ok(Math.abs(r.score - result.b[i]!.score) < 1e-8));
-  await close();
-});
-
 test('the explanation lists each item’s similarity', async () => {
   const { page, close } = await open('/items/cold-brew.html');
   await ready(page);
@@ -159,7 +127,6 @@ test('a javascript: URL in the catalog never becomes a link', async () => {
     },
     vectors,
     shard.dims,
-    'int8',
   );
   ref.sha256 = createHash('sha256').update(bytes).digest('hex');
   ref.bytes = bytes.length;

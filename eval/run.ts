@@ -8,11 +8,11 @@
  * items shown are ranked by `Hunch.rank()` through the real client: shards, profile and
  * ranking function. Baselines: random order, and popularity (the catalog's prior).
  *
- * Ablation: `--dims 128,256 --quantization int8,float32` builds one catalog per combination
- * from a single embedding pass per model (the cache keeps full vectors; truncation and
- * quantization happen at build). `name@dims` or `name@dims/quantization` in `--models` pins
- * one model to a single catalog. Neighbouring catalogs of one model are compared on nDCG@10,
- * per impression, with a standard error and a bootstrap 95% interval.
+ * Ablation: `--dims 128,256` builds one catalog per dimension size from a single embedding
+ * pass per model (the cache keeps full vectors; truncation and int8 quantization happen at
+ * build). `name@dims` in `--models` pins one model to a single catalog. Neighbouring catalogs
+ * of one model are compared on nDCG@10, per impression, with a standard error and a bootstrap
+ * 95% interval.
  *
  * `--batch-size` (default 16) sets the inputs per forward pass. Lower it if embedding runs out
  * of memory: q4 weights keep the token embeddings unquantized and need more.
@@ -22,7 +22,6 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Hunch, MemoryStore } from '../src/client/index.ts';
-import type { Quantization } from '../src/format/manifest.ts';
 import { build } from '../src/node/build.ts';
 import { hashProvider } from '../src/node/providers/hash.ts';
 import { transformersProvider } from '../src/node/providers/transformers.ts';
@@ -41,7 +40,6 @@ const { values } = parseArgs({
     models: { type: 'string' },
     /** Comma-separated; default 256 for MIND, each synthetic model's own size. */
     dims: { type: 'string' },
-    quantization: { type: 'string', default: 'int8' },
     /** Comma-separated: profile, default, diversity. */
     variants: { type: 'string', default: 'profile,default,diversity' },
     /** Results file name (without `.json`); derived from the models by default. */
@@ -65,8 +63,7 @@ interface Catalog {
   model: string;
   dtype?: string;
   dims: number;
-  quantization: Quantization;
-  /** The model's default catalog: its default dimensions, int8. */
+  /** The model's default catalog: its default dimensions. */
   default: boolean;
   dir: string;
   items: number;
@@ -91,7 +88,6 @@ let available: Record<string, Model>;
 let defaultModels: string;
 if (values.dataset === 'synthetic') {
   const data = synthetic();
-  // `--impressions` caps the synthetic set too (it has fewer than the default 2000).
   dataset = { ...data, impressions: data.impressions.slice(0, Number(values.impressions)) };
   available = {
     a: { name: 'model A', provider: () => data.providers.a, defaultDims: 128 },
@@ -117,7 +113,6 @@ if (values.dataset === 'synthetic') {
   throw new Error(`Unknown dataset ${values.dataset}`);
 }
 
-const quantizations = list(values.quantization).map((q) => quantizationOf(q, '--quantization'));
 const dimsList = values.dims ? list(values.dims).map((d) => positiveInt(d, '--dims')) : undefined;
 const variantKeys = list(values.variants);
 if (variantKeys.length === 0) throw new Error('--variants: give at least one variant');
@@ -126,31 +121,20 @@ const variants = variantKeys.map((v) => {
   if (!variant) throw new Error(`Unknown variant ${v} (${Object.keys(VARIANTS).join(', ')})`);
   return variant;
 });
-// Catalogs are compared on the default weights, or the first variant run.
 const compared = Math.max(0, variantKeys.indexOf('default'));
 const plan = list(values.models ?? defaultModels).map((spec) => {
   const [key, pin] = spec.split('@') as [string, string | undefined];
   const model = available[key];
   if (!model) throw new Error(`Unknown model ${key} (${Object.keys(available).join(', ')})`);
-  if (!pin) {
-    return {
-      model,
-      dims: dimsList ?? [model.defaultDims],
-      quantizations,
-    };
-  }
-  const [dims = '', quantization = 'int8'] = pin.split('/');
   return {
     model,
-    dims: [positiveInt(dims, spec)],
-    quantizations: [quantizationOf(quantization, spec)],
+    dims: pin ? [positiveInt(pin, spec)] : (dimsList ?? [model.defaultDims]),
   };
 });
 
 console.error(`${dataset.name}: ${dataset.items.length} items`);
 const slug = values.dataset;
 const rows: { ranker: string; catalog?: string; metrics: Metrics; rankMs?: number }[] = [];
-/** Per-impression nDCG@10 of each catalog's compared variant, for paired comparisons. */
 const perImpression = new Map<string, number[]>();
 
 rows.push({
@@ -173,70 +157,54 @@ rows.push({
 });
 
 const catalogs: Catalog[] = [];
-for (const { model, dims: dimsForModel, quantizations: quantsForModel } of plan) {
+for (const { model, dims: dimsForModel } of plan) {
   const provider = model.provider();
   const dtype = provider.model.dtype;
   const id = provider.model.id.replace(/[^\w.-]+/g, '_');
-  // One cache file holds one model id and keeps only the entries a build used, so weights
-  // variants (q8, q4) of one model need their own directories or they evict each other.
   const cacheDir = join(values.cache, slug, ...(dtype ? [dtype] : []));
   for (const dims of dimsForModel) {
-    for (const quantization of quantsForModel) {
-      const dir = join(
-        'eval/.work',
-        slug,
-        id,
-        ...(dtype ? [dtype] : []),
-        `${dims}-${quantization}`,
-      );
-      const label = `${model.name} (${dims} dims${quantization === 'int8' ? '' : `, ${quantization}`})`;
-      // Two selections of one catalog would collide in eval/.work and perImpression.
-      if (catalogs.some((c) => c.dir === dir)) throw new Error(`${label} is in --models twice`);
-      const started = performance.now();
-      const result = await build({
-        items: dataset.items,
-        outDir: dir,
-        provider,
-        dims,
-        quantization,
-        cacheDir,
-        log: (m) => console.error(`  ${m}`),
-      });
-      const manifestBytes = (await stat(join(dir, 'manifest.json'))).size;
-      const catalog: Catalog = {
-        label,
-        model: provider.model.id,
-        dtype,
-        dims,
-        quantization,
-        default: dims === model.defaultDims && quantization === 'int8',
-        dir,
-        items: dataset.items.length,
-        embedded: result.embedded,
-        cached: result.cached,
-        shardBytes: result.bytes,
-        manifestBytes,
-        bytesPerItem: result.bytes / dataset.items.length,
-        buildSeconds: (performance.now() - started) / 1000,
-      };
-      catalogs.push(catalog);
-      console.error(
-        `${label}: ${result.embedded} embedded, ${result.cached} cached, ${(result.bytes / 1024).toFixed(0)} KB, ${catalog.buildSeconds.toFixed(1)} s`,
-      );
-      for (const [i, [variant, options]] of variants.entries()) {
-        const { metrics, ndcg10, rankMs } = await evaluateHunch(dir, options);
-        rows.push({ ranker: `Hunch, ${label}: ${variant}`, catalog: label, metrics, rankMs });
-        if (i === compared) perImpression.set(label, ndcg10);
-        console.error(
-          `  ${variant}: nDCG@10 ${metrics.ndcg10.toFixed(4)}, ${rankMs.toFixed(2)} ms`,
-        );
-      }
+    const dir = join('eval/.work', slug, id, ...(dtype ? [dtype] : []), String(dims));
+    const label = `${model.name} (${dims} dims)`;
+    if (catalogs.some((c) => c.dir === dir)) throw new Error(`${label} is in --models twice`);
+    const started = performance.now();
+    const result = await build({
+      items: dataset.items,
+      outDir: dir,
+      provider,
+      dims,
+      cacheDir,
+      log: (m) => console.error(`  ${m}`),
+    });
+    const manifestBytes = (await stat(join(dir, 'manifest.json'))).size;
+    const catalog: Catalog = {
+      label,
+      model: provider.model.id,
+      dtype,
+      dims,
+      default: dims === model.defaultDims,
+      dir,
+      items: dataset.items.length,
+      embedded: result.embedded,
+      cached: result.cached,
+      shardBytes: result.bytes,
+      manifestBytes,
+      bytesPerItem: result.bytes / dataset.items.length,
+      buildSeconds: (performance.now() - started) / 1000,
+    };
+    catalogs.push(catalog);
+    console.error(
+      `${label}: ${result.embedded} embedded, ${result.cached} cached, ${(result.bytes / 1024).toFixed(0)} KB, ${catalog.buildSeconds.toFixed(1)} s`,
+    );
+    for (const [i, [variant, options]] of variants.entries()) {
+      const { metrics, ndcg10, rankMs } = await evaluateHunch(dir, options);
+      rows.push({ ranker: `Hunch, ${label}: ${variant}`, catalog: label, metrics, rankMs });
+      if (i === compared) perImpression.set(label, ndcg10);
+      console.error(`  ${variant}: nDCG@10 ${metrics.ndcg10.toFixed(4)}, ${rankMs.toFixed(2)} ms`);
     }
   }
   await provider.dispose?.();
 }
 
-// A paired comparison needs at least two impressions.
 const comparisons = (dataset.impressions.length < 2 ? [] : pairs(catalogs)).map(([a, b]) => ({
   a: a.label,
   b: b.label,
@@ -263,16 +231,7 @@ const name =
   values.name ??
   (values.dataset === 'mind'
     ? `mind-${catalogs
-        .map((c) =>
-          [
-            c.model.split('/').pop(),
-            c.dtype,
-            c.dims,
-            c.quantization === 'int8' ? '' : c.quantization,
-          ]
-            .filter(Boolean)
-            .join('-'),
-        )
+        .map((c) => [c.model.split('/').pop(), c.dtype, c.dims].filter(Boolean).join('-'))
         .join('-')}`
     : slug);
 await writeFile(
@@ -283,8 +242,7 @@ await writeFile(
       impressions: dataset.impressions.length,
       items: dataset.items.length,
       rows,
-      // Only ablation runs add these, so the committed results of plain runs stay as they were.
-      ...(dimsList || quantizations.length > 1 || values.models?.includes('@')
+      ...(dimsList || values.models?.includes('@')
         ? {
             catalogs: catalogs.map((c) => ({ ...c, dir: undefined })),
             comparisons,
@@ -334,11 +292,6 @@ async function evaluateHunch(
   };
 }
 
-/**
- * Pairs of catalogs of one model that differ in one setting: adjacent dimensions (same
- * quantization and weights), int8 and float32 (same dimensions), or weights variants. Then
- * every other catalog of a model against its default catalog, as `[default, other]`.
- */
 function pairs(all: readonly Catalog[]): [Catalog, Catalog][] {
   const out = neighbours(all);
   for (const d of all.filter((c) => c.default)) {
@@ -355,19 +308,16 @@ function neighbours(all: readonly Catalog[]): [Catalog, Catalog][] {
   for (const [i, a] of all.entries()) {
     for (const b of all.slice(i + 1)) {
       if (a.model !== b.model) continue;
-      const sameDtype = a.dtype === b.dtype;
-      const sameQuant = a.quantization === b.quantization;
-      if (sameDtype && sameQuant) {
+      if (a.dtype === b.dtype) {
         const between = all.some(
           (c) =>
             c.model === a.model &&
             c.dtype === a.dtype &&
-            c.quantization === a.quantization &&
             c.dims > Math.min(a.dims, b.dims) &&
             c.dims < Math.max(a.dims, b.dims),
         );
         if (!between) found.push(a.dims < b.dims ? [a, b] : [b, a]);
-      } else if (a.dims === b.dims && (sameDtype || sameQuant)) {
+      } else if (a.dims === b.dims) {
         found.push([a, b]);
       }
     }
@@ -393,13 +343,6 @@ function list(value: string): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-}
-
-function quantizationOf(value: string, what: string): Quantization {
-  if (value !== 'int8' && value !== 'float32') {
-    throw new Error(`${what}: quantization is int8 or float32, not ${value}`);
-  }
-  return value;
 }
 
 function positiveInt(value: string, what: string): number {

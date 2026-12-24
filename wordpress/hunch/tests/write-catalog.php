@@ -3,7 +3,7 @@
  * The cross-language test's driver (test/unit/wordpress.test.ts): reads a JSON job on stdin,
  * writes the catalog with the plugin's encoder, and prints the text helpers' results as JSON.
  *
- * Job: { dir, model, dims, quantization, shardBy?, maxShardItems?, now, items: [{ …, vector }],
+ * Job: { dir, model, dims, shardBy?, maxShardItems?, now, items: [{ …, vector }],
  *        html: string[], inputs: [{ title, text }], weights? }
  *
  * With `weights`, also prints the model Hunch_Catalog::model() picks for that setting.
@@ -33,7 +33,7 @@ if ( isset( $job['weights'] ) ) {
 $rows  = array();
 $items = array();
 foreach ( $job['items'] as $item ) {
-	$rows[] = Hunch_Shard::row( $item['vector'], $job['dims'], $job['quantization'] );
+	$rows[] = Hunch_Shard::row( $item['vector'], $job['dims'] );
 	unset( $item['vector'] );
 	$items[] = $item;
 }
@@ -44,7 +44,6 @@ $result = Hunch_Writer::write(
 		'dir'             => $job['dir'],
 		'model'           => $job['model'],
 		'dims'            => $job['dims'],
-		'quantization'    => $job['quantization'],
 		'shard_by'        => isset( $job['shardBy'] ) ? $job['shardBy'] : 'section',
 		'max_shard_items' => isset( $job['maxShardItems'] ) ? $job['maxShardItems'] : 2000,
 		'now'             => $job['now'],

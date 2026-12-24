@@ -135,7 +135,7 @@ test('IndexedDbStore stores, deletes, keeps state and destroys its database', as
       ['b'],
     );
     assert.deepEqual(await store.getState(), { paused: false });
-    await store.setState({ paused: true });
+    await store.updateState(() => ({ paused: true }));
     assert.deepEqual(await store.getState(), { paused: true });
     // updateState: one transaction; visit fields round-trip.
     const updated = await store.updateState((state) => ({

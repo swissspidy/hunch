@@ -7,125 +7,17 @@
  * @package Hunch
  */
 
-use PHPUnit\Framework\TestCase;
-
 /**
  * @runClassInSeparateProcess
  * @preserveGlobalState disabled
  */
-final class HealthTest extends TestCase {
+final class HealthTest extends Hunch_Catalog_Test_Case {
 
-	/** @var string */
-	private $uploads_dir = '';
-
-	protected function setUp(): void {
-		$this->uploads_dir = sys_get_temp_dir() . '/hunch-health-test-' . bin2hex( random_bytes( 6 ) );
-		mkdir( $this->uploads_dir, 0755, true );
-		$this->bootstrap_stubs();
-	}
-
-	protected function tearDown(): void {
-		$this->remove_dir( $this->uploads_dir );
-	}
-
-	private function bootstrap_stubs() {
-		if ( ! defined( 'ABSPATH' ) ) {
-			define( 'ABSPATH', dirname( __DIR__, 2 ) . '/' );
-		}
-		if ( ! defined( 'HUNCH_VERSION' ) ) {
-			define( 'HUNCH_VERSION', '0.1.0' );
-		}
-		if ( ! defined( 'HUNCH_FILE' ) ) {
-			define( 'HUNCH_FILE', dirname( __DIR__, 2 ) . '/hunch.php' );
-		}
-		if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
-			define( 'MINUTE_IN_SECONDS', 60 );
-		}
-		if ( ! defined( 'HOUR_IN_SECONDS' ) ) {
-			define( 'HOUR_IN_SECONDS', 3600 );
-		}
-
-		$tests_dir = dirname( __DIR__ );
-		require_once $tests_dir . '/class-wp-error-stub.php';
-		require_once $tests_dir . '/class-wp-post-stub.php';
-		require_once $tests_dir . '/class-wp-query-stub.php';
-		require_once $tests_dir . '/class-wpdb-stub.php';
-		require_once $tests_dir . '/wp-catalog-stubs.php';
-
-		$includes = dirname( $tests_dir ) . '/includes';
-		require_once $includes . '/class-hunch-settings.php';
-		require_once $includes . '/class-hunch-consent.php';
-		require_once $includes . '/class-hunch-catalog.php';
-		require_once $includes . '/class-hunch-admin.php';
-		require_once $includes . '/class-hunch-health.php';
-
-		$GLOBALS['hunch_catalog_test'] = array(
-			'options'         => array(),
-			'transients'      => array(),
-			'posts'           => array(),
-			'meta'            => array(),
-			'queries'         => array(),
-			'cron'            => array(),
-			'cron_clears'     => 0,
-			'runtime_flushes' => 0,
-			'actions'         => array(),
-			'filters'         => array(),
-			'caps'            => array(),
-			'screen'          => null,
-			'current_post'    => null,
-			'styles'          => array(),
-			'scripts'         => array(),
-			'thumbnails'      => array(),
-			'bloginfo'        => array(),
-			'uploads_dir'     => $this->uploads_dir,
-		);
-		$GLOBALS['wpdb']               = new Hunch_Test_WPDB(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- isolated test stub.
-	}
-
-	private function add_post( $id, array $props = array() ) {
-		$post = new WP_Post(
-			array_merge(
-				array(
-					'ID'           => $id,
-					'post_type'    => 'post',
-					'post_status'  => 'publish',
-					'post_title'   => 'Post ' . $id,
-					'post_content' => 'Body ' . $id,
-					'guid'         => 'https://example.com/?p=' . $id,
-				),
-				$props
-			)
-		);
-		$GLOBALS['hunch_catalog_test']['posts'][ $id ] = $post;
-		return $post;
-	}
-
-	private function store_vector( WP_Post $post, $seed = 1.0 ) {
-		$values    = array_fill( 0, 768, 0.0 );
-		$values[0] = (float) $seed;
-		$values[1] = 0.5;
-		$bytes     = pack( 'g*', ...$values );
-		$input     = Hunch_Catalog::input( $post );
-		Hunch_Catalog::store( $post, $input['hash'], $bytes );
-	}
-
-	private function remove_dir( $dir ) {
-		if ( ! is_dir( $dir ) ) {
-			if ( is_file( $dir ) ) {
-				unlink( $dir );
-			}
-			return;
-		}
-		foreach ( array_diff( scandir( $dir ), array( '.', '..' ) ) as $entry ) {
-			$path = $dir . '/' . $entry;
-			if ( is_dir( $path ) ) {
-				$this->remove_dir( $path );
-			} else {
-				unlink( $path );
-			}
-		}
-		rmdir( $dir );
-	}
+	protected $includes = array(
+		'class-hunch-consent.php',
+		'class-hunch-admin.php',
+		'class-hunch-health.php',
+	);
 
 	public function test_init_registers_site_health_filters() {
 		Hunch_Health::init();
@@ -264,7 +156,6 @@ final class HealthTest extends TestCase {
 		$this->assertSame( '0.1.0', $fields['version']['value'] );
 		$this->assertStringContainsString( 'embeddinggemma', $fields['model']['value'] );
 		$this->assertSame( 256, $fields['dims']['value'] );
-		$this->assertSame( 'int8', $fields['quantization']['value'] );
 		$this->assertSame( 'post', $fields['post_types']['value'] );
 		$this->assertSame( 'optin', $fields['consent']['value'] );
 		$this->assertSame( 1, $fields['indexed']['value'] );

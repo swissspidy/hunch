@@ -27,8 +27,17 @@
  * your own analytics, without any profile.
  */
 
-import { Hunch, type Recommendation } from '../client/index.ts';
-import type { HunchConfig } from './config.ts';
+import { Hunch, type HunchOptions, type Recommendation } from '../client/index.ts';
+
+/**
+ * `window.HunchConfig`: options an inline script sets before the components load. They are
+ * applied (`Hunch.configure()`) when the components are registered, and `manifest` is the
+ * manifest of components that have no `manifest` attribute.
+ */
+export interface HunchConfig extends Omit<HunchOptions, 'manifest'> {
+  /** URL of the manifest for components without a `manifest` attribute. */
+  manifest?: string;
+}
 
 // HTMLElement does not exist during server rendering; the classes are then never defined.
 export const Base: typeof HTMLElement = globalThis.HTMLElement ?? (class {} as typeof HTMLElement);
@@ -96,7 +105,7 @@ export abstract class SlotsElement extends Base {
   protected rendered?(recommendations: Recommendation[] | null, run: number): void;
 
   /** A click inside a slot: a button the subclass handles, or a link (recorded as `click`). */
-  protected onSlotClick?(target: Element, slot: HTMLElement, index: number): boolean;
+  protected onSlotClick?(target: Element, slot: HTMLElement, index: number, event: Event): boolean;
 
   /** Resolves once no slot holds focus, or once `run` is superseded or the element disconnects. */
   async #blurred(run: number): Promise<void> {
@@ -205,7 +214,7 @@ function handleClick(this: SlotsElement, event: Event): void {
   if (!slot) return;
   const index = [...this.querySelectorAll('[data-hunch-slot]')].indexOf(slot);
   if (index < 0) return;
-  if (this['onSlotClick']?.(target!, slot, index)) {
+  if (this['onSlotClick']?.(target!, slot, index, event)) {
     event.preventDefault();
     return;
   }

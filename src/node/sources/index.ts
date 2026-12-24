@@ -73,7 +73,7 @@ function sniff(source: string, body: string): SourceKind {
   throw new Error(`${source}: cannot tell the format (JSON, RSS/Atom or sitemap)`);
 }
 
-async function fetchText(url: string): Promise<string> {
+export async function fetchText(url: string): Promise<string> {
   const response = await fetch(url, { headers: { 'user-agent': 'hunch-build' } });
   if (!response.ok) throw new Error(`${url} returned ${response.status}`);
   return response.text();

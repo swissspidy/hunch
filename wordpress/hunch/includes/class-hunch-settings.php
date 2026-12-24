@@ -18,12 +18,11 @@ final class Hunch_Settings {
 	 * Allowed values of the choice settings.
 	 */
 	const CHOICES = array(
-		'sections'     => array( 'category', 'none' ),
-		'priors'       => array( 'recency', 'comments' ),
-		'dims'         => array( 128, 256, 512, 768 ),
-		'quantization' => array( 'int8', 'float32' ),
-		'weights'      => array( 'q8', 'q4' ),
-		'consent'      => array( 'optin', 'always', 'cookie', 'function', 'wp-consent-api', 'off' ),
+		'sections' => array( 'category', 'none' ),
+		'priors'   => array( 'recency', 'comments' ),
+		'dims'     => array( 128, 256, 512, 768 ),
+		'weights'  => array( 'q8', 'q4' ),
+		'consent'  => array( 'optin', 'always', 'cookie', 'function', 'wp-consent-api', 'off' ),
 	);
 
 	/**
@@ -37,7 +36,6 @@ final class Hunch_Settings {
 			'sections'         => 'category',
 			'priors'           => 'recency',
 			'dims'             => 256,
-			'quantization'     => 'int8',
 			'weights'          => 'q8',
 			'consent'          => 'optin',
 			'consent_cookie'   => 'hunch_consent=yes',

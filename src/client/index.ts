@@ -9,11 +9,10 @@
  */
 
 import type { Manifest, ShardItem } from '../format/manifest.ts';
-import { DEFAULT_WEIGHTS, ranking, recency, type ScoreWeights } from '../rank/rank.ts';
-import { normalize } from '../rank/vector.ts';
+import { DEFAULT_WEIGHTS, rank, recencyAt, type ScoreWeights } from '../rank/rank.ts';
+import { truncate } from '../rank/vector.ts';
 import { Catalog, type Fetch } from './catalog.ts';
 import { buildProfile, profileSimilarity, type Profile } from './profile.ts';
-import { slicer, type Pause } from './slices.ts';
 import {
   aggregate,
   dwellWeight,
@@ -60,12 +59,6 @@ export interface HunchOptions {
   fetch?: Fetch;
   /** Clock, in epoch milliseconds (tests). */
   now?: () => number;
-  /**
-   * The similarity kernel: WebAssembly SIMD where the browser runs it (the default, `'wasm'`),
-   * else plain JavaScript; `'js'` forces JavaScript. Both give the same results to within
-   * float32 rounding (ADR 0010).
-   */
-  kernel?: 'wasm' | 'js';
 }
 
 /** Options every ranking method takes. */
@@ -254,7 +247,7 @@ export class Hunch {
       }
     }
     const fetchFn = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
-    const catalog = await Catalog.load(options.manifest, fetchFn, options.kernel);
+    const catalog = await Catalog.load(options.manifest, fetchFn);
     return new Hunch(catalog, options);
   }
 
@@ -287,15 +280,6 @@ export class Hunch {
     return this.#catalog.manifest;
   }
 
-  /**
-   * Which similarity kernel runs: `'wasm'` (WebAssembly SIMD) or `'js'`, where the browser has
-   * no WebAssembly SIMD, a Content Security Policy forbids compiling WebAssembly (it needs
-   * `'wasm-unsafe-eval'`), or the catalog isn't int8.
-   */
-  get kernel(): 'wasm' | 'js' {
-    return this.#catalog.kernel;
-  }
-
   /** Looks up an item's published metadata. */
   async item(id: string, sectionHint?: string): Promise<ShardItem | undefined> {
     const row = await this.#catalog.find(id, sectionHint);
@@ -315,11 +299,10 @@ export class Hunch {
     const sections: readonly (string | null)[] | undefined =
       options.sections === 'same' ? [section ?? null] : options.sections;
     await this.#catalog.loadSections(sections);
-    const pause = slicer();
     const rows = this.#candidates(sections, this.#skipped([...(options.exclude ?? []), itemId]));
     const sims = new Float64Array(rows.length);
-    await this.#catalog.cosines(this.#catalog.vector(target), rows, sims, pause);
-    return this.#rankRows(rows, sims, 1, options, pause);
+    this.#catalog.cosines(this.#catalog.vector(target), rows, sims);
+    return this.#rankRows(rows, sims, 1, options);
   }
 
   // Personalization --------------------------------------------------------------------------
@@ -405,10 +388,9 @@ export class Hunch {
   async recommend(options: RecommendOptions = {}): Promise<Recommendation[]> {
     const personal = await this.#personal();
     await this.#catalog.loadSections(options.sections);
-    const pause = slicer();
     const skip = this.#skipped(options.exclude, personal, !options.includeSeen);
     const rows = this.#candidates(options.sections, skip, options.after);
-    return this.#rankPersonal(rows, personal, options, pause);
+    return this.#rankPersonal(rows, personal, options);
   }
 
   /**
@@ -424,34 +406,32 @@ export class Hunch {
         `Hunch: a query vector has ${dims} or ${model.nativeDims} dims (${model.id}), not ${query.length}`,
       );
     }
-    const components = Array.prototype.slice.call(query, 0, dims) as number[];
-    if (!components.every(Number.isFinite)) {
-      throw new RangeError('Hunch: a query vector has a non-finite component');
+    for (let i = 0; i < dims; i++) {
+      if (!Number.isFinite(query[i])) {
+        throw new RangeError('Hunch: a query vector has a non-finite component');
+      }
     }
-    const vector = normalize(components);
+    const vector = truncate(query, dims);
     const personalize = Math.min(1, Math.max(0, options.personalize || 0));
     // Signals (with consent) for hidden and seen items, and the profile when personalizing.
     const personal = await this.#personal(personalize > 0);
     await this.#catalog.loadSections(options.sections);
-    const pause = slicer();
     const skip = this.#skipped(options.exclude, personal, options.excludeSeen === true);
     const rows = this.#candidates(options.sections, skip);
     const sims = new Float64Array(rows.length);
-    await this.#catalog.cosines(vector, rows, sims, pause);
+    this.#catalog.cosines(vector, rows, sims);
     const weight = personal.profile.positive ? personalize : 0;
     if (weight > 0) {
-      const profile = await this.#profileSimilarities(personal.profile, rows, pause);
+      const profile = this.#profileSimilarities(personal.profile, rows);
       for (let k = 0; k < rows.length; k++) {
         sims[k] = (1 - weight) * sims[k]! + weight * profile[k]!;
       }
     }
-    return this.#rankRows(
-      rows,
-      sims,
-      1,
-      { diversity: 0, ...options, weights: { recency: 0, ...options.weights } },
-      pause,
-    );
+    return this.#rankRows(rows, sims, 1, {
+      diversity: 0,
+      ...options,
+      weights: { recency: 0, ...options.weights },
+    });
   }
 
   /**
@@ -465,9 +445,6 @@ export class Hunch {
     try {
       const gap = (this.#options.visitGapMinutes ?? 30) * 60_000;
       const now = this.#now();
-      // One read-modify-write: a concurrent pause() is never overwritten, and the state read
-      // is the current one, so a forget() before it cannot be undone. A forget() that started
-      // after this call began leaves the state as it finds it.
       const next = await this.#store.updateState((state) =>
         state.paused || generation !== this.#forgotten ? state : nextVisit(state, now, gap),
       );
@@ -485,7 +462,6 @@ export class Hunch {
     const previous = await this.visit();
     if (previous === undefined) return [];
     const recommendations = await this.recommend({ ...options, after: previous });
-    // Consent may have been withdrawn meanwhile: then there is no "last visit" to speak of.
     return (await this.consented()) ? recommendations : [];
   }
 
@@ -514,12 +490,10 @@ export class Hunch {
       else if (row !== undefined) known.push(row);
       else unknown.push(id);
     });
-    // By default the site's list is the cold-start order: its positions are the prior.
-    const ranked = await this.#rankPersonal(
+    const ranked = this.#rankPersonal(
       Int32Array.from(known),
       personal,
       { ...options, n: known.length },
-      slicer(),
       options.prior === 'catalog'
         ? undefined
         : Float64Array.from(known, (_, i) => 1 - i / known.length),
@@ -547,7 +521,7 @@ export class Hunch {
         : 0,
       confidence: profile.confidence,
       prior: item.prior,
-      recency: recency(item.date, this.#now(), options.recencyHalfLifeDays ?? 30),
+      recency: recencyAt(this.#catalog.time[row]!, this.#now(), options.recencyHalfLifeDays ?? 30),
       hidden: agg?.hidden ?? false,
       seen: agg?.seen ?? false,
       because: this.#because(profile, row),
@@ -722,17 +696,13 @@ export class Hunch {
   }
 
   /** sim(c) to the visitor's profile for each of `rows` (0 without a profile). */
-  async #profileSimilarities(
-    profile: Profile,
-    rows: Int32Array,
-    pause: Pause,
-  ): Promise<Float64Array> {
+  #profileSimilarities(profile: Profile, rows: Int32Array): Float64Array {
     const sims = new Float64Array(rows.length);
     if (!profile.positive) return sims;
-    await this.#catalog.cosines(profile.positive, rows, sims, pause);
+    this.#catalog.cosines(profile.positive, rows, sims);
     if (profile.negative) {
       const negative = new Float64Array(rows.length);
-      await this.#catalog.cosines(profile.negative, rows, negative, pause);
+      this.#catalog.cosines(profile.negative, rows, negative);
       for (let k = 0; k < rows.length; k++) sims[k] = profileSimilarity(sims[k]!, negative[k]!);
     }
     return sims;
@@ -756,23 +726,20 @@ export class Hunch {
       });
   }
 
-  async #rankPersonal(
+  #rankPersonal(
     rows: Int32Array,
     personal: Personal,
     options: RankingOptions,
-    pause: Pause,
     prior?: ArrayLike<number>,
-  ): Promise<Recommendation[]> {
+  ): Recommendation[] {
     const { profile } = personal;
-    // Without a profile the site's order stands as it is: no recency, no reshuffling.
     const cold = profile.confidence === 0;
-    const sims = await this.#profileSimilarities(profile, rows, pause);
-    const recs = await this.#rankRows(
+    const sims = this.#profileSimilarities(profile, rows);
+    const recs = this.#rankRows(
       rows,
       sims,
       profile.confidence,
       cold ? { ...options, diversity: 0, weights: { ...options.weights, recency: 0 } } : options,
-      pause,
       prior,
     );
     if (profile.positive) {
@@ -781,23 +748,17 @@ export class Hunch {
     return recs;
   }
 
-  /**
-   * Ranks `rows` given each one's similarity to the query. The columns are gathered once; the
-   * diversity picks pause between them (ADR 0008). Where it pauses does not change the result.
-   */
-  async #rankRows(
+  #rankRows(
     rows: Int32Array,
     similarity: Float64Array,
     confidence: number,
     options: RankingOptions,
-    pause: Pause,
     prior?: ArrayLike<number>,
-  ): Promise<Recommendation[]> {
+  ): Recommendation[] {
     const n = options.n ?? 5;
     const now = this.#now();
     const halfLife = options.recencyHalfLifeDays ?? 30;
     const catalog = this.#catalog;
-    // Gathered with plain loops: `Float64Array.from(rows, fn)` iterates, many times slower.
     const count = rows.length;
     let priors = prior;
     if (!priors) {
@@ -807,7 +768,6 @@ export class Hunch {
     }
     const recencies = new Float64Array(count);
     catalog.recencies(rows, now, halfLife, recencies);
-    await pause();
     const vectors = new Map<number, Float32Array>();
     const vectorOf = (k: number): Float32Array => {
       let v = vectors.get(k);
@@ -815,7 +775,7 @@ export class Hunch {
       return v;
     };
     const w = { ...DEFAULT_WEIGHTS, ...options.weights };
-    const steps = ranking(
+    const ranked = rank(
       {
         similarity,
         prior: priors,
@@ -830,12 +790,7 @@ export class Hunch {
         poolSize: Math.max(4 * n, 50),
       },
     );
-    let step = steps.next();
-    while (!step.done) {
-      await pause();
-      step = steps.next();
-    }
-    return step.value.map(({ index, score, base, ...terms }) => ({
+    return ranked.map(({ index, score, base, ...terms }) => ({
       ...catalog.item(rows[index]!),
       score,
       why: {

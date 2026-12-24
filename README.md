@@ -24,24 +24,21 @@ the signals and the ranking function are specified in
    [EmbeddingGemma](https://ai.google.dev/gemma/docs/embeddinggemma) through Transformers.js. It
    writes `manifest.json` and content-hashed binary shards split by section: 256-dimensional
    int8 vectors, about 260 KB gzipped per 1,000 items (about 130 KB at 128 dimensions).
-2. **In the browser**, the client (9.1 KB gzipped, no dependencies) fetches the manifest and
+2. **In the browser**, the client (7.3 KB gzipped, no dependencies) fetches the manifest and
    only the shards it needs, which cache immutably; returning readers download only shards that
-   changed ([ADR 0012](docs/adr/0012-stable-shards.md)). It ranks by cosine similarity, a small
-   recency boost and diversity (MMR), with a small WebAssembly SIMD kernel (and a JavaScript
-   fallback where WebAssembly can't run, such as under a Content Security Policy without
-   `'wasm-unsafe-eval'`). For "for you", similarity is to a profile derived from the visitor's
-   signals (what they read, followed or hid), which stay in the site's own IndexedDB.
+   changed ([ADR 0012](docs/adr/0012-stable-shards.md)). It ranks with plain JavaScript cosine
+   similarity, a small recency boost and diversity (MMR). For "for you", similarity is to a
+   profile derived from the visitor's signals (what they read, followed or hid), which stay in
+   the site's own IndexedDB.
 3. **On the page**, the server renders a normal, non-personalized list. `<hunch-related>` and
    `<hunch-for-you>` swap its entries in idle time, slot for slot, with no layout shift.
 
 **Where it fits:** Hunch's sweet spot is roughly **50 to 5,000 items**—blogs, documentation
 sites and independent publications. At 500 to 5,000 items, the catalog is about 130 KB to
 1.3 MB gzipped across section shards (same-section related posts with a section hint fetch only
-that section's shards), and ranking takes 1 to 4 ms. Beyond ~10,000 items, network transfer
-dominates—100,000 items is about 26.5 MB gzipped even though the SIMD kernel ranks it in milliseconds
-([ADR 0010](docs/adr/0010-columnar-catalog-simd.md),
-[ADR 0011](docs/adr/0011-shard-columns.md)). At that scale, server-side retrieval makes more
-sense than shipping the whole catalog to the browser.
+that section's shards), and ranking takes a few milliseconds. Beyond ~10,000 items, network
+transfer dominates—100,000 items is about 26.5 MB gzipped. At that scale, server-side retrieval
+makes more sense than shipping the whole catalog to the browser.
 
 ## Quick start
 
@@ -253,7 +250,6 @@ hunch build --source <file|url> [--source …] --out <dir> [options]
   --source <file|url>     JSON, RSS/Atom, sitemap, or a loader module (.js/.mjs/.ts)
   --provider <name|file>  transformers (default) | hash | a provider module
   --dims <n>              Published dimensions (Matryoshka truncation; default 256)
-  --quantization <q>      int8 (default) | float32
   --shard-by <how>        section (default) | none
   --cache-dir <dir>       Embedding cache (default: .hunch-cache)
 hunch inspect [manifest.json]

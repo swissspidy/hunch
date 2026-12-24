@@ -66,7 +66,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/build.ts",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/bundle.ts",
     "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.json && tsc -p wordpress/hunch/tsconfig.json",
     "lint": "oxlint --type-aware && knip --no-progress",
@@ -81,10 +81,8 @@
     "site": "node scripts/site.ts",
     "changeset": "changeset",
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
-    "bench": "node scripts/bench.ts",
     "eval": "node eval/run.ts",
-    "wordpress:build": "node scripts/wordpress.ts",
-    "kernel": "node scripts/kernel.ts"
+    "wordpress:build": "node scripts/wordpress.ts"
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.1"
@@ -112,8 +110,7 @@
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
     "playwright-core": "1.63.0",
-    "typescript": "^7.0.2",
-    "wabt": "^1.0.39"
+    "typescript": "^7.0.2"
   },
   "peerDependencies": {
     "@huggingface/transformers": "^4.3.2",

@@ -39,3 +39,17 @@ export function htmlToText(html: string): string {
     .replace(/\s*\n\s*/g, '\n')
     .trim();
 }
+
+export function isoDate(value: string): string | undefined {
+  if (!value) return undefined;
+  const t = Date.parse(value);
+  return Number.isNaN(t) ? undefined : new Date(t).toISOString();
+}
+
+/** Drops the keys whose value is `undefined` (so JSON output and deep equality stay tidy). */
+export function compact<T extends object>(value: T): T {
+  for (const key of Object.keys(value) as (keyof T)[]) {
+    if (value[key] === undefined) delete value[key];
+  }
+  return value;
+}

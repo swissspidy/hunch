@@ -13,7 +13,6 @@ import {
   MANIFEST_FORMAT_VERSION,
   spaceKey,
   type Manifest,
-  type Quantization,
   type ShardItem,
   type ShardRef,
 } from '../format/manifest.ts';
@@ -21,7 +20,7 @@ import { encodeShard } from '../format/shard.ts';
 import { truncate } from '../rank/vector.ts';
 import { EmbeddingCache, retryTransientFs, writeAtomic } from './cache.ts';
 import { documentInput, type EmbeddingProvider } from './providers/types.ts';
-import { compact } from './sources/feed.ts';
+import { compact } from './text.ts';
 import type { CatalogItem } from './types.ts';
 
 /** Options for {@link build}. */
@@ -34,8 +33,6 @@ export interface BuildOptions {
   provider: EmbeddingProvider;
   /** Published dimensions, at most the model's (default 256, or the model's if smaller). */
   dims?: number;
-  /** How the shards store vector components (default `int8`). */
-  quantization?: Quantization;
   /** Embedding cache directory; `false` for none (default `.hunch-cache`). */
   cacheDir?: string | false;
   /** One shard per section (default), or a single shard. */
@@ -78,7 +75,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const log = options.log ?? (() => {});
   const model = provider.model;
   const dims = options.dims ?? Math.min(256, model.nativeDims);
-  const quantization = options.quantization ?? 'int8';
   if (!Number.isInteger(dims) || dims < 1 || dims > model.nativeDims) {
     throw new RangeError(`dims must be an integer from 1 to ${model.nativeDims}, not ${dims}`);
   }
@@ -116,7 +112,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           `${model.id} returned a vector of ${v?.length} dims, not ${model.nativeDims}`,
         );
       }
-      // A NaN or Infinity would normalize into a row that never ranks.
       if (!v.every((x) => Number.isFinite(x))) {
         throw new Error(`${model.id} returned a vector with a non-finite component`);
       }
@@ -147,7 +142,6 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         { space, items: shardItems },
         chunk.map((i) => vectors[i]!),
         dims,
-        quantization,
       );
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       let base = section === null ? 'all' : slug(section);
@@ -170,10 +164,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   const manifestPath = join(outDir, 'manifest.json');
   const previous = await readManifest(manifestPath);
   const version = createHash('sha256')
-    .update(JSON.stringify({ space, quantization, shards: shards.map((s) => s.sha256) }))
+    .update(JSON.stringify({ space, quantization: 'int8', shards: shards.map((s) => s.sha256) }))
     .digest('hex')
     .slice(0, 16);
-  const sections = [...groups.keys()].filter((s): s is string => s !== null);
   const manifest: Manifest = {
     format: MANIFEST_FORMAT,
     formatVersion: MANIFEST_FORMAT_VERSION,
@@ -185,12 +178,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     space,
     model,
     dims,
-    quantization,
+    quantization: 'int8',
     count: items.length,
-    sections:
-      options.shardBy === 'none'
-        ? [...new Set(items.flatMap((item) => (item.section ? [item.section] : [])))]
-        : sections,
+    sections: [...new Set(items.flatMap((item) => (item.section ? [item.section] : [])))],
     shards,
   };
   await writeAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);

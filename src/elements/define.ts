@@ -1,5 +1,5 @@
 import { Hunch } from '../client/index.ts';
-import type { HunchConfig } from './config.ts';
+import type { HunchConfig } from './slots.ts';
 import { HunchDigestElement } from './digest.ts';
 import { HunchForYouElement } from './for-you.ts';
 import { HunchPageElement } from './page.ts';

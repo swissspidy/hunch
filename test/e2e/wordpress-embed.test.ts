@@ -8,11 +8,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { after, before, test } from 'node:test';
-import { chromium, firefox, webkit, type Browser } from 'playwright-core';
+import type { Browser } from 'playwright-core';
 import { bundleWordPress } from '../../scripts/bundle.ts';
-import { BROWSER, DESKTOP } from './site.ts';
+import { BROWSER, DESKTOP, ENGINES } from './site.ts';
 
-const ENGINES = { chromium, firefox, webkit };
 const DIMS = 8;
 
 let server: Server;

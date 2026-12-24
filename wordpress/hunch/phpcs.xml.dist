@@ -20,6 +20,9 @@
     <!-- Class files are named class-hunch-*.php; the test classes follow PHPUnit's naming. -->
     <exclude name="WordPress.Files.FileName.InvalidClassFileName"/>
   </rule>
+  <rule ref="WordPress.Files.FileName.NotHyphenatedLowercase">
+    <exclude-pattern>/tests/phpunit/*</exclude-pattern>
+  </rule>
   <rule ref="PHPCompatibilityWP"/>
 
   <rule ref="WordPress.WP.I18n">

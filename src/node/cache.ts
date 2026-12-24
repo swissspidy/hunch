@@ -1,7 +1,7 @@
 /**
  * The embedding cache that makes rebuilds incremental: full-size vectors keyed by the SHA-256
- * of the model and the exact input, one file per model. Changing the dimensions or the
- * quantization re-uses it; changing the model, its revision or the prompt does not.
+ * of the model and the exact input, one file per model. Changing the dimensions re-uses it;
+ * changing the model, its revision or the prompt does not.
  *
  * File layout (little-endian): magic "HNCC", u32 version (1), u32 dims, u32 count, then
  * `count` records of [32-byte key][dims float32].
@@ -74,7 +74,7 @@ export class EmbeddingCache {
       const v = this.entries.get(key)!;
       for (let d = 0; d < dims; d++, offset += 4) out.writeFloatLE(v[d]!, offset);
     }
-    await mkdir(join(this.file, '..'), { recursive: true });
+    await mkdir(dirname(this.file), { recursive: true });
     await writeAtomic(this.file, out);
   }
 

@@ -153,32 +153,16 @@ final class Hunch_Front {
 	 * @return string
 	 */
 	public static function render_for_you_block( $attributes ) {
-		$count         = max( 1, min( 12, empty( $attributes['count'] ) ? 4 : (int) $attributes['count'] ) );
-		$heading       = empty( $attributes['heading'] ) ? __( 'For you', 'hunch' ) : (string) $attributes['heading'];
-		$heading_level = isset( $attributes['headingLevel'] ) ? (int) $attributes['headingLevel'] : 2;
-		$show_image    = ! empty( $attributes['showImage'] );
-		$language      = Hunch_Catalog::current_language();
-		$query         = array(
-			'post_type'           => (array) Hunch_Settings::get( 'post_types' ),
-			'post_status'         => 'publish',
-			'has_password'        => false,
-			'posts_per_page'      => $count,
-			'ignore_sticky_posts' => true,
-		) + Hunch_Catalog::language_query( $language );
-		if ( 'comments' === Hunch_Settings::get( 'priors' ) ) {
-			$query['orderby'] = 'comment_count';
-		}
-		$fallback = get_posts( $query );
-		$manifest = 'off' === Hunch_Settings::get( 'consent' ) ? null : Hunch_Catalog::manifest_url( $language );
-		$attrs    = null;
-		if ( $manifest ) {
-			$attrs = array(
-				'manifest' => $manifest,
+		return self::render_personal_block(
+			'hunch-for-you',
+			$attributes,
+			__( 'For you', 'hunch' ),
+			array(
 				/* translators: {title} is a post's title; keep it as it is. */
-				'because'  => __( 'Because you read {title}', 'hunch' ),
-			);
-		}
-		return self::list_markup( 'hunch-for-you', $attrs, $heading, $fallback, true, $heading_level, $show_image );
+				'because' => __( 'Because you read {title}', 'hunch' ),
+			),
+			'comments' === Hunch_Settings::get( 'priors' )
+		);
 	}
 
 	/**
@@ -190,35 +174,44 @@ final class Hunch_Front {
 	 * @return string
 	 */
 	public static function render_digest_block( $attributes ) {
-		$count         = max( 1, min( 12, empty( $attributes['count'] ) ? 4 : (int) $attributes['count'] ) );
-		$heading       = empty( $attributes['heading'] ) ? __( 'Since your last visit', 'hunch' ) : (string) $attributes['heading'];
-		$heading_level = isset( $attributes['headingLevel'] ) ? (int) $attributes['headingLevel'] : 2;
-		$show_image    = ! empty( $attributes['showImage'] );
-		$context       = isset( $attributes['context'] ) ? trim( (string) $attributes['context'] ) : '';
+		$context = isset( $attributes['context'] ) ? trim( (string) $attributes['context'] ) : '';
 		if ( '' === $context ) {
 			$context = Hunch_Format::html_to_text( (string) get_bloginfo( 'name' ) );
 		}
-		$language = Hunch_Catalog::current_language();
-		$fallback = get_posts(
-			array(
-				'post_type'           => (array) Hunch_Settings::get( 'post_types' ),
-				'post_status'         => 'publish',
-				'has_password'        => false,
-				'posts_per_page'      => $count,
-				'ignore_sticky_posts' => true,
-			) + Hunch_Catalog::language_query( $language )
-		);
-		$manifest = 'off' === Hunch_Settings::get( 'consent' ) ? null : Hunch_Catalog::manifest_url( $language );
-		$attrs    = null;
-		if ( $manifest ) {
-			$attrs = array(
-				'manifest' => $manifest,
-			);
-			if ( '' !== $context ) {
-				$attrs['context'] = $context;
-			}
+		$extra = '' !== $context ? array( 'context' => $context ) : array();
+		return self::render_personal_block( 'hunch-digest', $attributes, __( 'Since your last visit', 'hunch' ), $extra, false );
+	}
+
+	/**
+	 * Shared renderer for personalized list blocks (`hunch-for-you` and `hunch-digest`).
+	 *
+	 * @param string $tag             Custom element tag name.
+	 * @param array  $attributes      Block attributes.
+	 * @param string $default_heading Default heading when attribute is empty.
+	 * @param array  $extra_attrs     Extra element attributes when a manifest is available.
+	 * @param bool   $order_comments  Whether to order fallback posts by comment count.
+	 * @return string
+	 */
+	private static function render_personal_block( $tag, $attributes, $default_heading, array $extra_attrs, $order_comments ) {
+		$count         = max( 1, min( 12, empty( $attributes['count'] ) ? 4 : (int) $attributes['count'] ) );
+		$heading       = empty( $attributes['heading'] ) ? $default_heading : (string) $attributes['heading'];
+		$heading_level = isset( $attributes['headingLevel'] ) ? (int) $attributes['headingLevel'] : 2;
+		$show_image    = ! empty( $attributes['showImage'] );
+		$language      = Hunch_Catalog::current_language();
+		$query         = array(
+			'post_type'           => (array) Hunch_Settings::get( 'post_types' ),
+			'post_status'         => 'publish',
+			'has_password'        => false,
+			'posts_per_page'      => $count,
+			'ignore_sticky_posts' => true,
+		) + Hunch_Catalog::language_query( $language );
+		if ( $order_comments ) {
+			$query['orderby'] = 'comment_count';
 		}
-		return self::list_markup( 'hunch-digest', $attrs, $heading, $fallback, true, $heading_level, $show_image );
+		$fallback = get_posts( $query );
+		$manifest = 'off' === Hunch_Settings::get( 'consent' ) ? null : Hunch_Catalog::manifest_url( $language );
+		$attrs    = $manifest ? array( 'manifest' => $manifest ) + $extra_attrs : null;
+		return self::list_markup( $tag, $attrs, $heading, $fallback, true, $heading_level, $show_image );
 	}
 
 	/**

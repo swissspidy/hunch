@@ -1,7 +1,7 @@
 /** A JSON catalog: an array of items, or `{ "items": [...] }`. */
 
 import type { CatalogItem } from '../types.ts';
-import { compact, isoDate } from './feed.ts';
+import { compact, isoDate } from '../text.ts';
 
 /** Parses a JSON catalog: an array of items, or `{ "items": [...] }`. */
 export function parseJsonCatalog(json: string): CatalogItem[] {
