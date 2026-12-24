@@ -2327,3 +2327,62 @@ test('F18: <hunch-for-you> scopes hide focus and announcements to the originatin
     Hunch.shared = origShared;
   }
 });
+
+test('<hunch-for-you> ignores follow-up clicks of a double click (detail > 1) on a replaced slot', async () => {
+  const { HunchForYouElement } = await import('../../src/elements/for-you.ts');
+  const origShared = Hunch.shared;
+  const store = new MemoryStore();
+  const ink = await Hunch.load({
+    manifest: 'http://site/manifest.json',
+    fetch: dirFetch(catalogDir),
+    store,
+    consent: () => true,
+  });
+  await ink.record('view', 'a1');
+  Hunch.shared = () => Promise.resolve(ink);
+  try {
+    const el = new HunchForYouElement() as unknown as FakeElement &
+      InstanceType<typeof HunchForYouElement>;
+    el.localName = 'hunch-for-you';
+    el.setAttribute('manifest', 'http://site/manifest.json');
+    el.append(makeSlot('fb-1', 'FB 1'), makeSlot('fb-2', 'FB 2'));
+    el.setConnected(true);
+    const ready1 = waitEvent(el, 'hunch:ready');
+    el.connectedCallback();
+    await ready1;
+
+    const firstId = el.querySelector('[data-hunch-slot]')!.dataset.hunchId!;
+    const hide1 = waitEvent(el, 'hunch:hide');
+    const ready2 = waitEvent(el, 'hunch:ready');
+    el.dispatchEvent({
+      type: 'click',
+      detail: 1,
+      target: el.querySelector('[data-hunch-hide]')!,
+      preventDefault() {},
+    } as unknown as Event);
+    await hide1;
+    await ready2;
+
+    const replacementId = el.querySelector('[data-hunch-slot]')!.dataset.hunchId!;
+    assert.notEqual(replacementId, firstId);
+    let prevented = false;
+    el.dispatchEvent({
+      type: 'click',
+      detail: 2,
+      target: el.querySelector('[data-hunch-hide]')!,
+      preventDefault() {
+        prevented = true;
+      },
+    } as unknown as Event);
+    assert.equal(prevented, true);
+    await new Promise((r) => setTimeout(r, 10));
+    const hides = (await ink.export()).signals.filter((s) => s.kind === 'hide');
+    assert.deepEqual(
+      hides.map((s) => s.itemId),
+      [firstId],
+    );
+  } finally {
+    fakeDocument.activeElement = null;
+    Hunch.shared = origShared;
+  }
+});

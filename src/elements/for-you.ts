@@ -124,10 +124,13 @@ export class HunchForYouElement extends SlotsElement {
       : '';
   }
 
-  protected onSlotClick(target: Element, slot: HTMLElement, index: number): boolean {
+  protected onSlotClick(target: Element, slot: HTMLElement, index: number, event: Event): boolean {
     const id = slot.dataset.hunchId;
     if (!target.closest('[data-hunch-hide]') || !id) return false;
-    // A double click hides once; of quick clicks on several slots, the last one sets the focus.
+    // A double click hides once, even when the slot swapped in place before the second click; of
+    // quick clicks on several slots, the last one sets the focus.
+    const detail = (event as { detail?: unknown }).detail;
+    if (typeof detail === 'number' && detail > 1) return true;
     if (this.#hiding.has(id)) return true;
     if (this.#stored.has(id)) {
       // Stored, but the list still shows it (its refresh failed): rank again, store nothing.

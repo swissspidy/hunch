@@ -105,7 +105,7 @@ export abstract class SlotsElement extends Base {
   protected rendered?(recommendations: Recommendation[] | null, run: number): void;
 
   /** A click inside a slot: a button the subclass handles, or a link (recorded as `click`). */
-  protected onSlotClick?(target: Element, slot: HTMLElement, index: number): boolean;
+  protected onSlotClick?(target: Element, slot: HTMLElement, index: number, event: Event): boolean;
 
   /** Resolves once no slot holds focus, or once `run` is superseded or the element disconnects. */
   async #blurred(run: number): Promise<void> {
@@ -214,7 +214,7 @@ function handleClick(this: SlotsElement, event: Event): void {
   if (!slot) return;
   const index = [...this.querySelectorAll('[data-hunch-slot]')].indexOf(slot);
   if (index < 0) return;
-  if (this['onSlotClick']?.(target!, slot, index)) {
+  if (this['onSlotClick']?.(target!, slot, index, event)) {
     event.preventDefault();
     return;
   }
