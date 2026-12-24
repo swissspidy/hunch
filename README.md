@@ -291,12 +291,15 @@ render the slots and leave out `manifest`:
 ---
 const related = await sameSectionPosts(Astro.props.section); // your own fallback query
 ---
+
 <hunch-page item={Astro.url.pathname}></hunch-page>
 <hunch-related item={Astro.url.pathname} section={Astro.props.section}>
   <ol>
     {related.slice(0, 4).map((post) => (
       <li data-hunch-slot data-hunch-id={post.url}>
-        <a href={post.url}><span data-hunch-title>{post.title}</span></a>
+        <a href={post.url}>
+          <span data-hunch-title>{post.title}</span>
+        </a>
       </li>
     ))}
   </ol>
