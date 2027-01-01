@@ -2194,3 +2194,31 @@ test('<hunch-for-you> ignores follow-up clicks of a double click (detail > 1) on
     [firstId],
   );
 });
+
+test('<hunch-digest> observes exclude and forwards excluded item ids to sinceLastVisit()', async () => {
+  assert.ok(HunchDigestElement.observedAttributes.includes('exclude'));
+
+  let seenOptions: { exclude?: readonly string[] } | undefined;
+  Hunch.shared = async () =>
+    ({
+      sinceLastVisit: async (options: { exclude?: readonly string[] }) => {
+        seenOptions = options;
+        return [makeRec({ id: 'new-2', title: 'Other Post' })];
+      },
+      record: async () => true,
+    }) as unknown as Hunch;
+
+  const el = new HunchDigestElement() as unknown as FakeElement &
+    InstanceType<typeof HunchDigestElement>;
+  el.localName = 'hunch-digest';
+  el.setAttribute('manifest', 'http://site/digest-exclude.json');
+  el.setAttribute('exclude', ' current-post , other-skip ');
+  el.append(makeSlot('fb-1', 'Fallback'));
+  el.setConnected(true);
+
+  const ready = waitEvent(el, 'hunch:ready');
+  el.connectedCallback();
+  await ready;
+
+  assert.deepEqual(seenOptions?.exclude, ['current-post', 'other-skip']);
+});

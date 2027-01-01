@@ -173,6 +173,51 @@ final class FrontTest extends Hunch_Catalog_Test_Case {
 		$this->assertMatchesRegularExpression( '/<section[^>]+aria-labelledby="(hunch-heading-\d+)"><h6 id="\1" class="hunch-list__heading">Recommended<\/h6>/', $html );
 	}
 
+	public function test_personal_blocks_exclude_current_singular_post_from_fallback_and_component() {
+		$current = $this->add_post( 30, array( 'post_title' => 'Current Post' ) );
+		$this->add_post( 31, array( 'post_title' => 'Other Post' ) );
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'always' ) );
+		update_option( Hunch_Catalog::STATE, array( 'version' => 'v5' ) );
+
+		$GLOBALS['hunch_catalog_test']['is_singular']  = true;
+		$GLOBALS['hunch_catalog_test']['current_post'] = $current;
+
+		$for_you = Hunch_Front::render_for_you_block( array( 'count' => 4 ) );
+		$digest  = Hunch_Front::render_digest_block( array( 'count' => 4 ) );
+
+		$this->assertSame( array( 30 ), $GLOBALS['hunch_catalog_test']['get_posts_args'][0]['post__not_in'] );
+		$this->assertSame( array( 30 ), $GLOBALS['hunch_catalog_test']['get_posts_args'][1]['post__not_in'] );
+		foreach ( array( $for_you, $digest ) as $html ) {
+			$this->assertStringContainsString( 'exclude="https://example.com/?p=30"', $html );
+			$this->assertStringContainsString( 'Other Post', $html );
+			$this->assertStringNotContainsString( 'Current Post', $html );
+		}
+
+		// Non-singular views do not exclude a post.
+		$GLOBALS['hunch_catalog_test']['is_singular'] = false;
+
+		$archive = Hunch_Front::render_for_you_block( array( 'count' => 4 ) );
+		$this->assertArrayNotHasKey( 'post__not_in', $GLOBALS['hunch_catalog_test']['get_posts_args'][2] );
+		$this->assertStringNotContainsString( 'exclude="', $archive );
+		$this->assertStringContainsString( 'Current Post', $archive );
+
+		// Singular views of a non-indexed post type do not add exclude or post__not_in.
+		$page = $this->add_post(
+			32,
+			array(
+				'post_title' => 'About Page',
+				'post_type'  => 'page',
+			)
+		);
+
+		$GLOBALS['hunch_catalog_test']['is_singular']  = true;
+		$GLOBALS['hunch_catalog_test']['current_post'] = $page;
+
+		$on_page = Hunch_Front::render_for_you_block( array( 'count' => 4 ) );
+		$this->assertArrayNotHasKey( 'post__not_in', $GLOBALS['hunch_catalog_test']['get_posts_args'][3] );
+		$this->assertStringNotContainsString( 'exclude="', $on_page );
+	}
+
 	public function test_render_controls_block_renders_markup_and_enqueues_assets() {
 		update_option( Hunch_Settings::OPTION, array( 'consent' => 'optin' ) );
 		update_option( Hunch_Catalog::STATE, array( 'version' => 'v3' ) );
