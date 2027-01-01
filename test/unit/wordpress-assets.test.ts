@@ -178,6 +178,33 @@ test('compiled blocks.js uses ReactJSXRuntime and registers blocks by block.json
   assert.equal(empty.type, 'p');
   assert.equal(empty.children[0], 'Related posts appear here on published posts.');
 
+  const forYou = registered.get('hunch/for-you')!;
+  const forYouUpdates: Array<Record<string, unknown>> = [];
+  const forYouTree = forYou.edit({
+    attributes: {},
+    setAttributes: (next) => forYouUpdates.push(next),
+    context: {},
+  });
+  const forYouPanel = (forYouTree.children[0] as VNode).children[0] as VNode;
+  const forYouControls = forYouPanel.children.filter(Boolean) as VNode[];
+  assert.deepEqual(
+    forYouControls.map((child) => child.type),
+    [TextControl, SelectControl, RangeControl, ToggleControl, ToggleControl, ToggleControl],
+  );
+  const becauseToggle = forYouControls[4]!.props as {
+    checked: boolean;
+    onChange: (value: boolean) => void;
+  };
+  const hideToggle = forYouControls[5]!.props as {
+    checked: boolean;
+    onChange: (value: boolean) => void;
+  };
+  assert.equal(becauseToggle.checked, true);
+  assert.equal(hideToggle.checked, true);
+  becauseToggle.onChange(false);
+  hideToggle.onChange(false);
+  assert.deepEqual(plain(forYouUpdates), [{ showBecause: false }, { showHide: false }]);
+
   const digest = registered.get('hunch/digest')!;
   const digestTree = digest.edit({
     attributes: { context: 'Tech blog' },
