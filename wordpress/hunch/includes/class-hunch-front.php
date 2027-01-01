@@ -217,7 +217,15 @@ final class Hunch_Front {
 		$fallback = get_posts( $query );
 		$manifest = 'off' === Hunch_Settings::get( 'consent' ) ? null : Hunch_Catalog::manifest_url( $language );
 		if ( $exclude_post ) {
-			$extra_attrs['exclude'] = Hunch_Catalog::item_id( $exclude_post );
+			$exclude_id = Hunch_Catalog::item_id( $exclude_post );
+			// listAttr() splits on commas and trims; JSON-encode IDs that would not round-trip intact.
+			if ( 1 === preg_match( '/,|^\s|\s$|^\[/u', $exclude_id ) ) {
+				$encoded = wp_json_encode( array( $exclude_id ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+				if ( is_string( $encoded ) ) {
+					$exclude_id = $encoded;
+				}
+			}
+			$extra_attrs['exclude'] = $exclude_id;
 		}
 		$attrs = $manifest ? array( 'manifest' => $manifest ) + $extra_attrs : null;
 		return self::list_markup( $tag, $attrs, $heading, $fallback, true, $heading_level, $show_image );

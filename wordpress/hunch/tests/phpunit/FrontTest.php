@@ -218,6 +218,54 @@ final class FrontTest extends Hunch_Catalog_Test_Case {
 		$this->assertStringNotContainsString( 'exclude="', $on_page );
 	}
 
+	public function test_personal_blocks_json_encode_exclude_attribute_for_special_guids() {
+		$comma_guid = 'https://example.com/posts/a,b/';
+		$current    = $this->add_post(
+			40,
+			array(
+				'post_title' => 'Comma GUID Post',
+				'guid'       => $comma_guid,
+			)
+		);
+		$this->add_post( 41, array( 'post_title' => 'Other Post' ) );
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'always' ) );
+		update_option( Hunch_Catalog::STATE, array( 'version' => 'v6' ) );
+
+		$GLOBALS['hunch_catalog_test']['is_singular']  = true;
+		$GLOBALS['hunch_catalog_test']['current_post'] = $current;
+
+		$for_you = Hunch_Front::render_for_you_block( array( 'count' => 4 ) );
+		$digest  = Hunch_Front::render_digest_block( array( 'count' => 4 ) );
+
+		foreach ( array( $for_you, $digest ) as $html ) {
+			$this->assertStringNotContainsString( 'Comma GUID Post', $html );
+			$this->assertStringContainsString( 'Other Post', $html );
+			$this->assertMatchesRegularExpression( '/exclude="([^"]+)"/', $html );
+			preg_match( '/exclude="([^"]+)"/', $html, $matches );
+			$decoded = json_decode( html_entity_decode( $matches[1], ENT_QUOTES, 'UTF-8' ), true );
+			$this->assertSame( array( $comma_guid ), $decoded );
+		}
+
+		// Bracket-prefixed GUIDs are also JSON-encoded so they are never misparsed as JSON arrays.
+		$bracket_guid = '[draft]/post';
+		$bracket_post = $this->add_post(
+			42,
+			array(
+				'post_title' => 'Bracket GUID Post',
+				'guid'       => $bracket_guid,
+			)
+		);
+
+		$GLOBALS['hunch_catalog_test']['current_post'] = $bracket_post;
+
+		$bracket_html = Hunch_Front::render_for_you_block( array( 'count' => 4 ) );
+		preg_match( '/exclude="([^"]+)"/', $bracket_html, $bracket_matches );
+		$this->assertSame(
+			array( $bracket_guid ),
+			json_decode( html_entity_decode( $bracket_matches[1], ENT_QUOTES, 'UTF-8' ), true )
+		);
+	}
+
 	public function test_render_controls_block_renders_markup_and_enqueues_assets() {
 		update_option( Hunch_Settings::OPTION, array( 'consent' => 'optin' ) );
 		update_option( Hunch_Catalog::STATE, array( 'version' => 'v3' ) );

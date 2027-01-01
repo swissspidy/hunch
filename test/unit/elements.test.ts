@@ -243,7 +243,7 @@ const { HunchForYouElement } = await import('../../src/elements/for-you.ts');
 const { HunchRelatedElement } = await import('../../src/elements/related.ts');
 const { HunchDigestElement } = await import('../../src/elements/digest.ts');
 const { HunchPageElement } = await import('../../src/elements/page.ts');
-const { hunchOf, numAttr } = await import('../../src/elements/slots.ts');
+const { hunchOf, listAttr, numAttr } = await import('../../src/elements/slots.ts');
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -2221,4 +2221,104 @@ test('<hunch-digest> observes exclude and forwards excluded item ids to sinceLas
   await ready;
 
   assert.deepEqual(seenOptions?.exclude, ['current-post', 'other-skip']);
+});
+
+test('listAttr parses comma-separated lists and lossless JSON string arrays', () => {
+  const el = new FakeElement('hunch-for-you');
+  assert.equal(listAttr(el as unknown as Element, 'exclude'), undefined);
+
+  el.setAttribute('exclude', '   ');
+  assert.equal(listAttr(el as unknown as Element, 'exclude'), undefined);
+
+  el.setAttribute('exclude', ' a , b ');
+  assert.deepEqual(listAttr(el as unknown as Element, 'exclude'), ['a', 'b']);
+
+  el.setAttribute(
+    'exclude',
+    JSON.stringify(['https://example.com/posts/a,b/', '[draft]', ' pad ']),
+  );
+  assert.deepEqual(listAttr(el as unknown as Element, 'exclude'), [
+    'https://example.com/posts/a,b/',
+    '[draft]',
+    ' pad ',
+  ]);
+
+  // Invalid JSON starting with '[' falls back to comma splitting.
+  el.setAttribute('exclude', '[draft]-1, post-2');
+  assert.deepEqual(listAttr(el as unknown as Element, 'exclude'), ['[draft]-1', 'post-2']);
+});
+
+test('<hunch-for-you> and <hunch-digest> exclude a comma-containing GUID when JSON-encoded', async () => {
+  const commaId = 'https://example.com/posts/a,b/';
+  const otherId = 'https://example.com/posts/other/';
+  const readId = 'https://example.com/posts/seed/';
+  const dir = await tempDir();
+  await build({
+    items: [
+      {
+        id: commaId,
+        url: commaId,
+        title: 'Comma GUID Post',
+        text: 'sourdough starter fermentation flour water bread',
+        date: '2026-10-10T00:00:00Z',
+      },
+      {
+        id: otherId,
+        url: otherId,
+        title: 'Other Baking Post',
+        text: 'sourdough bread baking oven crust',
+        date: '2026-10-09T00:00:00Z',
+      },
+      {
+        id: readId,
+        url: readId,
+        title: 'Seed Baking Post',
+        text: 'sourdough starter fermentation flour water bread',
+        date: '2026-10-01T00:00:00Z',
+      },
+    ],
+    outDir: dir,
+    provider: hashProvider(32),
+  });
+
+  let now = Date.parse('2026-10-05T00:00:00Z');
+  const store = new MemoryStore();
+  const hunch = await Hunch.load({
+    manifest: 'http://site/manifest.json',
+    fetch: dirFetch(dir),
+    store,
+    consent: () => true,
+    now: () => now,
+  });
+  await hunch.visit();
+  await hunch.record('view', readId);
+  // Advance past the visit gap so sinceLastVisit() returns items published after Oct 5.
+  now = Date.parse('2026-10-11T00:00:00Z');
+  Hunch.shared = () => Promise.resolve(hunch);
+
+  const encoded = JSON.stringify([commaId]);
+
+  const forYou = new HunchForYouElement() as unknown as FakeElement &
+    InstanceType<typeof HunchForYouElement>;
+  forYou.localName = 'hunch-for-you';
+  forYou.setAttribute('manifest', 'http://site/manifest.json');
+  forYou.setAttribute('exclude', encoded);
+  forYou.append(makeSlot('fb-1', 'Fallback 1'), makeSlot('fb-2', 'Fallback 2'));
+  forYou.setConnected(true);
+  const fyReady = waitEvent<{ recommendations: Recommendation[] }>(forYou, 'hunch:ready');
+  forYou.connectedCallback();
+  const fyIds = (await fyReady).detail.recommendations.map((r) => r.id);
+  assert.deepEqual(fyIds, [otherId]);
+
+  const digest = new HunchDigestElement() as unknown as FakeElement &
+    InstanceType<typeof HunchDigestElement>;
+  digest.localName = 'hunch-digest';
+  digest.setAttribute('manifest', 'http://site/manifest.json');
+  digest.setAttribute('exclude', encoded);
+  digest.append(makeSlot('fb-1', 'Fallback 1'), makeSlot('fb-2', 'Fallback 2'));
+  digest.setConnected(true);
+  const dgReady = waitEvent<{ recommendations: Recommendation[] }>(digest, 'hunch:ready');
+  digest.connectedCallback();
+  const dgIds = (await dgReady).detail.recommendations.map((r) => r.id);
+  assert.deepEqual(dgIds, [otherId]);
 });
