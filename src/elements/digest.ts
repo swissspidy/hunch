@@ -19,23 +19,24 @@ import { emit, listAttr, numAttr, SlotsElement } from './slots.ts';
  * </hunch-digest>
  * ```
  *
- * Attributes: `manifest` (or `HunchConfig.manifest`), `sections`, `diversity`, `context`
- * (describes the site for the Summarizer). `data-hunch-new` is the number of new items shown, and
- * `data-hunch-summarized` whether a summary was written. Also fires `hunch:summary` (detail:
- * `{ summary }`).
+ * Attributes: `manifest` (or `HunchConfig.manifest`), `sections`, `exclude` (comma-separated item
+ * ids or JSON array), `diversity`, `context` (describes the site for the Summarizer).
+ * `data-hunch-new` is the number of new items shown, and `data-hunch-summarized` whether a summary
+ * was written. Also fires `hunch:summary` (detail: `{ summary }`).
  */
 export class HunchDigestElement extends SlotsElement {
   /** The summary element's server-rendered text, put back on every refresh. */
   #placeholder: string | undefined;
 
   /** @internal Custom element lifecycle, called by the browser. */
-  static observedAttributes = ['manifest', 'sections', 'diversity', 'context'];
+  static observedAttributes = ['manifest', 'sections', 'diversity', 'exclude', 'context'];
 
   protected async recommend(hunch: Hunch, n: number): Promise<Recommendation[] | null> {
     const recommendations = await hunch.sinceLastVisit({
       n,
       sections: listAttr(this, 'sections'),
       diversity: numAttr(this, 'diversity'),
+      exclude: listAttr(this, 'exclude'),
     });
     return recommendations.length ? recommendations : null;
   }

@@ -173,6 +173,99 @@ final class FrontTest extends Hunch_Catalog_Test_Case {
 		$this->assertMatchesRegularExpression( '/<section[^>]+aria-labelledby="(hunch-heading-\d+)"><h6 id="\1" class="hunch-list__heading">Recommended<\/h6>/', $html );
 	}
 
+	public function test_personal_blocks_exclude_current_singular_post_from_fallback_and_component() {
+		$current = $this->add_post( 30, array( 'post_title' => 'Current Post' ) );
+		$this->add_post( 31, array( 'post_title' => 'Other Post' ) );
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'always' ) );
+		update_option( Hunch_Catalog::STATE, array( 'version' => 'v5' ) );
+
+		$GLOBALS['hunch_catalog_test']['is_singular']  = true;
+		$GLOBALS['hunch_catalog_test']['current_post'] = $current;
+
+		$for_you = Hunch_Front::render_for_you_block( array( 'count' => 4 ) );
+		$digest  = Hunch_Front::render_digest_block( array( 'count' => 4 ) );
+
+		$this->assertSame( array( 30 ), $GLOBALS['hunch_catalog_test']['get_posts_args'][0]['post__not_in'] );
+		$this->assertSame( array( 30 ), $GLOBALS['hunch_catalog_test']['get_posts_args'][1]['post__not_in'] );
+		foreach ( array( $for_you, $digest ) as $html ) {
+			$this->assertStringContainsString( 'exclude="https://example.com/?p=30"', $html );
+			$this->assertStringContainsString( 'Other Post', $html );
+			$this->assertStringNotContainsString( 'Current Post', $html );
+		}
+
+		// Non-singular views do not exclude a post.
+		$GLOBALS['hunch_catalog_test']['is_singular'] = false;
+
+		$archive = Hunch_Front::render_for_you_block( array( 'count' => 4 ) );
+		$this->assertArrayNotHasKey( 'post__not_in', $GLOBALS['hunch_catalog_test']['get_posts_args'][2] );
+		$this->assertStringNotContainsString( 'exclude="', $archive );
+		$this->assertStringContainsString( 'Current Post', $archive );
+
+		// Singular views of a non-indexed post type do not add exclude or post__not_in.
+		$page = $this->add_post(
+			32,
+			array(
+				'post_title' => 'About Page',
+				'post_type'  => 'page',
+			)
+		);
+
+		$GLOBALS['hunch_catalog_test']['is_singular']  = true;
+		$GLOBALS['hunch_catalog_test']['current_post'] = $page;
+
+		$on_page = Hunch_Front::render_for_you_block( array( 'count' => 4 ) );
+		$this->assertArrayNotHasKey( 'post__not_in', $GLOBALS['hunch_catalog_test']['get_posts_args'][3] );
+		$this->assertStringNotContainsString( 'exclude="', $on_page );
+	}
+
+	public function test_personal_blocks_json_encode_exclude_attribute_for_special_guids() {
+		$comma_guid = 'https://example.com/posts/a,b/';
+		$current    = $this->add_post(
+			40,
+			array(
+				'post_title' => 'Comma GUID Post',
+				'guid'       => $comma_guid,
+			)
+		);
+		$this->add_post( 41, array( 'post_title' => 'Other Post' ) );
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'always' ) );
+		update_option( Hunch_Catalog::STATE, array( 'version' => 'v6' ) );
+
+		$GLOBALS['hunch_catalog_test']['is_singular']  = true;
+		$GLOBALS['hunch_catalog_test']['current_post'] = $current;
+
+		$for_you = Hunch_Front::render_for_you_block( array( 'count' => 4 ) );
+		$digest  = Hunch_Front::render_digest_block( array( 'count' => 4 ) );
+
+		foreach ( array( $for_you, $digest ) as $html ) {
+			$this->assertStringNotContainsString( 'Comma GUID Post', $html );
+			$this->assertStringContainsString( 'Other Post', $html );
+			$this->assertMatchesRegularExpression( '/exclude="([^"]+)"/', $html );
+			preg_match( '/exclude="([^"]+)"/', $html, $matches );
+			$decoded = json_decode( html_entity_decode( $matches[1], ENT_QUOTES, 'UTF-8' ), true );
+			$this->assertSame( array( $comma_guid ), $decoded );
+		}
+
+		// Bracket-prefixed GUIDs are also JSON-encoded so they are never misparsed as JSON arrays.
+		$bracket_guid = '[draft]/post';
+		$bracket_post = $this->add_post(
+			42,
+			array(
+				'post_title' => 'Bracket GUID Post',
+				'guid'       => $bracket_guid,
+			)
+		);
+
+		$GLOBALS['hunch_catalog_test']['current_post'] = $bracket_post;
+
+		$bracket_html = Hunch_Front::render_for_you_block( array( 'count' => 4 ) );
+		preg_match( '/exclude="([^"]+)"/', $bracket_html, $bracket_matches );
+		$this->assertSame(
+			array( $bracket_guid ),
+			json_decode( html_entity_decode( $bracket_matches[1], ENT_QUOTES, 'UTF-8' ), true )
+		);
+	}
+
 	public function test_render_controls_block_renders_markup_and_enqueues_assets() {
 		update_option( Hunch_Settings::OPTION, array( 'consent' => 'optin' ) );
 		update_option( Hunch_Catalog::STATE, array( 'version' => 'v3' ) );

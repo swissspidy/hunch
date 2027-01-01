@@ -262,13 +262,21 @@ export async function hunchOf(el: Element): Promise<Hunch> {
 }
 
 export function listAttr(el: Element, name: string): string[] | undefined {
-  const value = el.getAttribute(name);
+  const value = el.getAttribute(name)?.trim();
+  if (!value) return undefined;
+  if (value.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (Array.isArray(parsed) && parsed.every((item): item is string => typeof item === 'string'))
+        return parsed.filter(Boolean);
+    } catch {
+      // Not valid JSON: fall back to comma-separated values.
+    }
+  }
   return value
-    ? value
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : undefined;
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 export function numAttr(el: Element, name: string): number | undefined {

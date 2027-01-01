@@ -37,9 +37,10 @@ import { emit, hunchOf, listAttr, numAttr, SlotsElement } from './slots.ts';
  *   moves nothing. Don't put it inside a slot that is itself a link. A `[data-hunch-announce]`
  *   element in the list (a live region) gets its `data-message` when an item is hidden.
  *
- * Attributes: `manifest` (or `HunchConfig.manifest`), `sections` (comma-separated),
- * `exclude` (comma-separated item ids), `include-seen`, `diversity`, `because`, `because-min`. The slots,
- * states and events are the module's; hiding an item also fires `hunch:hide` (detail: `{ id }`).
+ * Attributes: `manifest` (or `HunchConfig.manifest`), `sections` (comma-separated or JSON array),
+ * `exclude` (comma-separated item ids or JSON array), `include-seen`, `diversity`, `because`,
+ * `because-min`. The slots, states and events are the module's; hiding an item also fires
+ * `hunch:hide` (detail: `{ id }`).
  */
 export class HunchForYouElement extends SlotsElement {
   #consented = false;

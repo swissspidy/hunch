@@ -198,19 +198,36 @@ final class Hunch_Front {
 		$heading_level = isset( $attributes['headingLevel'] ) ? (int) $attributes['headingLevel'] : 2;
 		$show_image    = ! empty( $attributes['showImage'] );
 		$language      = Hunch_Catalog::current_language();
+		$types         = (array) Hunch_Settings::get( 'post_types' );
+		$current       = is_singular() ? get_queried_object() : null;
+		$exclude_post  = $current instanceof WP_Post && in_array( $current->post_type, $types, true ) ? $current : null;
 		$query         = array(
-			'post_type'           => (array) Hunch_Settings::get( 'post_types' ),
+			'post_type'           => $types,
 			'post_status'         => 'publish',
 			'has_password'        => false,
 			'posts_per_page'      => $count,
 			'ignore_sticky_posts' => true,
 		) + Hunch_Catalog::language_query( $language );
+		if ( $exclude_post ) {
+			$query['post__not_in'] = array( $exclude_post->ID );
+		}
 		if ( $order_comments ) {
 			$query['orderby'] = 'comment_count';
 		}
 		$fallback = get_posts( $query );
 		$manifest = 'off' === Hunch_Settings::get( 'consent' ) ? null : Hunch_Catalog::manifest_url( $language );
-		$attrs    = $manifest ? array( 'manifest' => $manifest ) + $extra_attrs : null;
+		if ( $exclude_post ) {
+			$exclude_id = Hunch_Catalog::item_id( $exclude_post );
+			// listAttr() splits on commas and trims; JSON-encode IDs that would not round-trip intact.
+			if ( 1 === preg_match( '/,|^\s|\s$|^\[/u', $exclude_id ) ) {
+				$encoded = wp_json_encode( array( $exclude_id ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+				if ( is_string( $encoded ) ) {
+					$exclude_id = $encoded;
+				}
+			}
+			$extra_attrs['exclude'] = $exclude_id;
+		}
+		$attrs = $manifest ? array( 'manifest' => $manifest ) + $extra_attrs : null;
 		return self::list_markup( $tag, $attrs, $heading, $fallback, true, $heading_level, $show_image );
 	}
 
