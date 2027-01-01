@@ -1,5 +1,15 @@
 # @swissspidy/hunch
 
+## 0.4.0
+
+### Minor Changes
+
+- [#65](https://github.com/swissspidy/hunch/pull/65) [`18b6204`](https://github.com/swissspidy/hunch/commit/18b620493ccd33803e1e36c18b265dcdd00b954a) Thanks [@swissspidy](https://github.com/swissspidy)! - Add `showBecause` and `showHide` inspector toggles to the WordPress `hunch/for-you` block so sites can optionally omit the “Because you read” explanation line and the hide (`×`) button.
+
+### Patch Changes
+
+- [#63](https://github.com/swissspidy/hunch/pull/63) [`1b9dbd4`](https://github.com/swissspidy/hunch/commit/1b9dbd4b9da3abdba84eef58a663dd89f9d734db) Thanks [@swissspidy](https://github.com/swissspidy)! - Support the `exclude` attribute on `<hunch-digest>` and exclude the current singular post from both the server-rendered fallback and client-side recommendations in the WordPress `hunch/for-you` and `hunch/digest` blocks.
+
 ## 0.3.0
 
 ### Minor Changes
