@@ -153,15 +153,23 @@ final class Hunch_Front {
 	 * @return string
 	 */
 	public static function render_for_you_block( $attributes ) {
+		$show_because   = ! isset( $attributes['showBecause'] ) || ! empty( $attributes['showBecause'] );
+		$show_hide      = ! isset( $attributes['showHide'] ) || ! empty( $attributes['showHide'] );
+		$extra          = $show_because
+			? array(
+				/* translators: {title} is a post's title; keep it as it is. */
+				'because' => __( 'Because you read {title}', 'hunch' ),
+			)
+			: array();
+		$order_comments = 'comments' === Hunch_Settings::get( 'priors' );
 		return self::render_personal_block(
 			'hunch-for-you',
 			$attributes,
 			__( 'For you', 'hunch' ),
-			array(
-				/* translators: {title} is a post's title; keep it as it is. */
-				'because' => __( 'Because you read {title}', 'hunch' ),
-			),
-			'comments' === Hunch_Settings::get( 'priors' )
+			$extra,
+			$order_comments,
+			$show_because,
+			$show_hide
 		);
 	}
 
@@ -190,9 +198,11 @@ final class Hunch_Front {
 	 * @param string $default_heading Default heading when attribute is empty.
 	 * @param array  $extra_attrs     Extra element attributes when a manifest is available.
 	 * @param bool   $order_comments  Whether to order fallback posts by comment count.
+	 * @param bool   $show_because    Whether to include the "Because you read" line (`hunch-for-you`).
+	 * @param bool   $show_hide       Whether to include the hide button (`hunch-for-you`).
 	 * @return string
 	 */
-	private static function render_personal_block( $tag, $attributes, $default_heading, array $extra_attrs, $order_comments ) {
+	private static function render_personal_block( $tag, $attributes, $default_heading, array $extra_attrs, $order_comments, $show_because = false, $show_hide = false ) {
 		$count         = max( 1, min( 12, empty( $attributes['count'] ) ? 4 : (int) $attributes['count'] ) );
 		$heading       = empty( $attributes['heading'] ) ? $default_heading : (string) $attributes['heading'];
 		$heading_level = isset( $attributes['headingLevel'] ) ? (int) $attributes['headingLevel'] : 2;
@@ -228,7 +238,7 @@ final class Hunch_Front {
 			$extra_attrs['exclude'] = $exclude_id;
 		}
 		$attrs = $manifest ? array( 'manifest' => $manifest ) + $extra_attrs : null;
-		return self::list_markup( $tag, $attrs, $heading, $fallback, true, $heading_level, $show_image );
+		return self::list_markup( $tag, $attrs, $heading, $fallback, true, $heading_level, $show_image, $show_because, $show_hide );
 	}
 
 	/**
@@ -364,9 +374,11 @@ final class Hunch_Front {
 	 * @param bool       $block         Rendered as a block: the block's wrapper attributes apply.
 	 * @param int        $heading_level Heading level (2-6).
 	 * @param bool       $show_image    Whether to include a featured image in each slot.
+	 * @param bool       $show_because  Whether to include the "Because you read" line (`hunch-for-you`).
+	 * @param bool       $show_hide     Whether to include the hide button (`hunch-for-you`).
 	 * @return string
 	 */
-	private static function list_markup( $element, $attributes, $heading, array $posts, $block, $heading_level = 2, $show_image = false ) {
+	private static function list_markup( $element, $attributes, $heading, array $posts, $block, $heading_level = 2, $show_image = false, $show_because = false, $show_hide = false ) {
 		if ( ! $posts ) {
 			return '';
 		}
@@ -382,13 +394,15 @@ final class Hunch_Front {
 			$open .= '>';
 			$close = '</' . $element . '>';
 		}
-		// "For you" also says why a post is there and lets the visitor hide it; the component fills
-		// the line and shows the button (only with consent, see for-you.ts).
-		$personal = null !== $attributes && 'hunch-for-you' === $element;
-		$summary  = null !== $attributes && 'hunch-digest' === $element
+		// "For you" can also say why a post is there and let the visitor hide it; the component
+		// fills the line and shows the button (only with consent, see for-you.ts).
+		$personal     = null !== $attributes && 'hunch-for-you' === $element;
+		$with_because = $personal && $show_because;
+		$with_hide    = $personal && $show_hide;
+		$summary      = null !== $attributes && 'hunch-digest' === $element
 			? '<p class="hunch-digest__summary" data-hunch-summary></p>'
 			: '';
-		$slots    = '';
+		$slots        = '';
 		foreach ( $posts as $post ) {
 			$section = Hunch_Catalog::section( $post );
 			$title   = Hunch_Format::html_to_text( get_the_title( $post ) );
@@ -405,9 +419,12 @@ final class Hunch_Front {
 				}
 			}
 			$extra = '';
-			if ( $personal ) {
-				$extra = sprintf(
-					'<span class="hunch-slot__because" data-hunch-because></span><button type="button" class="hunch-slot__hide" data-hunch-hide hidden aria-label="%1$s" title="%2$s">&times;</button>',
+			if ( $with_because ) {
+				$extra .= '<span class="hunch-slot__because" data-hunch-because></span>';
+			}
+			if ( $with_hide ) {
+				$extra .= sprintf(
+					'<button type="button" class="hunch-slot__hide" data-hunch-hide hidden aria-label="%1$s" title="%2$s">&times;</button>',
 					/* translators: %s: post title */
 					esc_attr( sprintf( __( 'Not interested: %s', 'hunch' ), $title ) ),
 					esc_attr__( 'Not interested', 'hunch' )
@@ -425,10 +442,14 @@ final class Hunch_Front {
 				$extra
 			);
 		}//end foreach
-		if ( $personal ) {
+		if ( $with_hide ) {
 			$close = sprintf( '<span class="hunch-list__announce" data-hunch-announce aria-live="polite" data-message="%s"></span>', esc_attr__( 'Hidden. You will see fewer posts like it.', 'hunch' ) ) . $close;
 		}
-		$class      = 'hunch-list ' . $element . ( $personal ? ' hunch-list--personal' : '' ) . ( $show_image ? ' hunch-list--images' : '' );
+		$class      = 'hunch-list ' . $element
+			. ( $personal ? ' hunch-list--personal' : '' )
+			. ( $with_because ? ' hunch-list--because' : '' )
+			. ( $with_hide ? ' hunch-list--hide' : '' )
+			. ( $show_image ? ' hunch-list--images' : '' );
 		$wrapper    = $block && class_exists( 'WP_Block_Supports' ) && WP_Block_Supports::$block_to_render ? get_block_wrapper_attributes( array( 'class' => $class ) ) : 'class="' . esc_attr( $class ) . '"';
 		$level      = max( 2, min( 6, (int) $heading_level ) );
 		$heading_id = wp_unique_id( 'hunch-heading-' );

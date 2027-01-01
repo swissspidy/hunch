@@ -266,6 +266,63 @@ final class FrontTest extends Hunch_Catalog_Test_Case {
 		);
 	}
 
+	public function test_render_for_you_block_respects_show_because_and_show_hide_toggles() {
+		$this->add_post( 50, array( 'post_title' => 'Sample Post' ) );
+		update_option( Hunch_Settings::OPTION, array( 'consent' => 'always' ) );
+		update_option( Hunch_Catalog::STATE, array( 'version' => 'v7' ) );
+
+		// Defaults: both "Because you read" and the hide button are rendered.
+		$default = Hunch_Front::render_for_you_block( array() );
+		$this->assertStringContainsString( 'hunch-list--personal hunch-list--because hunch-list--hide', $default );
+		$this->assertStringContainsString( 'because="Because you read {title}"', $default );
+		$this->assertStringContainsString( 'data-hunch-because', $default );
+		$this->assertStringContainsString( 'data-hunch-hide', $default );
+		$this->assertStringContainsString( 'data-hunch-announce', $default );
+
+		// Both disabled: omits because attribute/span, hide button, announce region, and their modifier classes.
+		$minimal = Hunch_Front::render_for_you_block(
+			array(
+				'showBecause' => false,
+				'showHide'    => false,
+			)
+		);
+		$this->assertStringContainsString( 'hunch-list--personal', $minimal );
+		$this->assertStringNotContainsString( 'hunch-list--because', $minimal );
+		$this->assertStringNotContainsString( 'hunch-list--hide', $minimal );
+		$this->assertStringNotContainsString( 'because="', $minimal );
+		$this->assertStringNotContainsString( 'data-hunch-because', $minimal );
+		$this->assertStringNotContainsString( 'data-hunch-hide', $minimal );
+		$this->assertStringNotContainsString( 'data-hunch-announce', $minimal );
+
+		// Only showBecause enabled.
+		$because_only = Hunch_Front::render_for_you_block(
+			array(
+				'showBecause' => true,
+				'showHide'    => false,
+			)
+		);
+		$this->assertStringContainsString( 'hunch-list--because', $because_only );
+		$this->assertStringNotContainsString( 'hunch-list--hide', $because_only );
+		$this->assertStringContainsString( 'because="Because you read {title}"', $because_only );
+		$this->assertStringContainsString( 'data-hunch-because', $because_only );
+		$this->assertStringNotContainsString( 'data-hunch-hide', $because_only );
+		$this->assertStringNotContainsString( 'data-hunch-announce', $because_only );
+
+		// Only showHide enabled.
+		$hide_only = Hunch_Front::render_for_you_block(
+			array(
+				'showBecause' => false,
+				'showHide'    => true,
+			)
+		);
+		$this->assertStringNotContainsString( 'hunch-list--because', $hide_only );
+		$this->assertStringContainsString( 'hunch-list--hide', $hide_only );
+		$this->assertStringNotContainsString( 'because="', $hide_only );
+		$this->assertStringNotContainsString( 'data-hunch-because', $hide_only );
+		$this->assertStringContainsString( 'data-hunch-hide', $hide_only );
+		$this->assertStringContainsString( 'data-hunch-announce', $hide_only );
+	}
+
 	public function test_render_controls_block_renders_markup_and_enqueues_assets() {
 		update_option( Hunch_Settings::OPTION, array( 'consent' => 'optin' ) );
 		update_option( Hunch_Catalog::STATE, array( 'version' => 'v3' ) );

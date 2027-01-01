@@ -27,6 +27,8 @@ type BlockAttributes = {
   heading?: string;
   headingLevel?: number;
   showImage?: boolean;
+  showBecause?: boolean;
+  showHide?: boolean;
   context?: string;
 };
 
@@ -70,6 +72,20 @@ function edit(name: BlockName, withCount: boolean) {
                 checked={Boolean(attributes.showImage)}
                 onChange={(showImage) => setAttributes({ showImage })}
               />
+              {name === 'hunch/for-you' && (
+                <ToggleControl
+                  label={__('Show “Because you read” line', 'hunch')}
+                  checked={attributes.showBecause ?? true}
+                  onChange={(showBecause) => setAttributes({ showBecause })}
+                />
+              )}
+              {name === 'hunch/for-you' && (
+                <ToggleControl
+                  label={__('Show hide button', 'hunch')}
+                  checked={attributes.showHide ?? true}
+                  onChange={(showHide) => setAttributes({ showHide })}
+                />
+              )}
               {name === 'hunch/digest' && (
                 <TextControl
                   label={__('Site context', 'hunch')}

@@ -22,6 +22,14 @@
     "showImage": {
       "type": "boolean",
       "default": false
+    },
+    "showBecause": {
+      "type": "boolean",
+      "default": true
+    },
+    "showHide": {
+      "type": "boolean",
+      "default": true
     }
   },
   "supports": {
